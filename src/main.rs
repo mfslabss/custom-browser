@@ -1,6 +1,10 @@
-//! custom-browser: a winit window with egui chrome (drawn with wgpu) around one Servo web view.
+//! custom-browser: a winit window with egui chrome (drawn with wgpu) around Servo web views,
+//! one per tab.
 //!
 //! Usage: `custom-browser [URL or file path]`. With no argument a small built-in page loads.
+//!
+//! Mouse and keyboard input over the page goes to Servo; the tab strip and toolbar (back,
+//! forward, reload, address bar) are drawn by egui. See [`chrome`] and [`input`].
 //!
 //! The look of the chrome comes from design tokens in `theme/tokens.json` (see [`theme`]),
 //! reloaded live when the file changes.
@@ -8,18 +12,27 @@
 //! Set `SMOKE_TEST_AUTOCLOSE=1` to close the window automatically once the page has loaded
 //! and a Servo frame with visible content has been drawn (used by headless CI).
 
+mod address;
 mod browser;
+mod chrome;
+mod input;
+mod search;
 mod theme;
 
 use std::sync::Arc;
 
 use browser::Browser;
-use servo::{DevicePoint, WheelMode};
+use chrome::{Action, ChromeState};
+use servo::{
+    DevicePoint, InputEvent, MouseLeftViewportEvent, MouseMoveEvent, WheelDelta, WheelEvent,
+    WheelMode,
+};
 use url::Url;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
-use winit::event::{MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 /// Page shown when no URL is given. A data: URL needs no network, so CI can check it.
@@ -27,7 +40,13 @@ const DEFAULT_PAGE: &str = "data:text/html,<!DOCTYPE html><html><head><title>Hel
 <style>body{font-family:sans-serif;margin:0;padding:2em;background:linear-gradient(135deg,%23fde68a,%23f472b6);min-height:100vh}\
 h1{color:%231e1b4b}</style></head><body><h1>Hello from Servo</h1>\
 <p>This page is laid out and painted by Servo, then shown inside the egui window.</p>\
-<ul><li>HTML and CSS by Servo</li><li>Chrome by egui</li><li>Window by winit</li></ul></body></html>";
+<ul><li>HTML and CSS by Servo</li><li>Chrome by egui</li><li>Window by winit</li></ul>\
+<p>Type an address or a search in the bar above and press Enter. Try <a href=\"https://servo.org/\">servo.org</a>.</p>\
+<form action=\"http://search.invalid/\"><input name=\"q\" placeholder=\"Search the web\" style=\"font-size:1.1em;padding:.4em\">\
+ <button style=\"font-size:1.1em;padding:.4em\">Search</button></form></body></html>";
+
+/// What a new tab shows.
+const NEW_TAB_PAGE: &str = "about:blank";
 
 /// Events sent to the winit loop from other threads.
 #[derive(Debug)]
@@ -35,7 +54,8 @@ enum AppEvent {
     /// Servo has work to do on the main thread.
     WakeServo,
     /// The tokens file changed on disk.
-    TokensReloaded(theme::watch::Reload),
+    /// Boxed because a full set of tokens is much bigger than the other events.
+    TokensReloaded(Box<theme::watch::Reload>),
 }
 
 /// The tokens in use, and a problem with the tokens file to show in the toolbar, if any.
@@ -56,7 +76,9 @@ struct Gfx {
     /// Latest Servo frame, uploaded as an egui texture.
     page_texture: Option<egui::TextureHandle>,
     /// Where the page is drawn, in physical pixels (for mapping mouse input).
-    page_origin: PhysicalPosition<f64>,
+    page_rect: egui::Rect,
+    /// A text field in the chrome (the address bar) has the keyboard.
+    text_edit_focused: bool,
     clear_color: wgpu::Color,
 }
 
@@ -66,6 +88,8 @@ struct FrameReport {
     presented: bool,
     /// A new Servo frame with more than one colour in it was uploaded.
     new_page_content: bool,
+    /// What the person clicked or typed in the chrome.
+    actions: Vec<Action>,
 }
 
 impl Gfx {
@@ -117,7 +141,8 @@ impl Gfx {
             egui_state,
             egui_renderer,
             page_texture: None,
-            page_origin: PhysicalPosition::new(0.0, 0.0),
+            page_rect: egui::Rect::NOTHING,
+            text_edit_focused: false,
             clear_color,
         })
     }
@@ -138,7 +163,12 @@ impl Gfx {
     }
 
     /// Draw one frame: egui chrome around the latest Servo frame.
-    fn render(&mut self, browser: Option<&Browser>, theme: &ThemeState) -> FrameReport {
+    fn render(
+        &mut self,
+        browser: Option<&Browser>,
+        theme: &ThemeState,
+        chrome_state: &mut ChromeState,
+    ) -> FrameReport {
         let mut report = FrameReport::default();
         let ctx = self.egui_state.egui_ctx().clone();
 
@@ -181,25 +211,31 @@ impl Gfx {
         let raw_input = self.egui_state.take_egui_input(&self.window);
         let mut page_rect = egui::Rect::NOTHING;
         let page_texture = self.page_texture.clone();
+        let mut actions = Vec::new();
         let output = ctx.run_ui(raw_input, |ui| {
             let tokens = &theme.tokens;
-            egui::Panel::top("toolbar")
+            if let Some(browser) = browser {
+                egui::Panel::top("tabs")
+                    .frame(theme::egui_style::tab_strip_frame(tokens))
+                    .exact_size(tokens.size.tab_strip_height)
+                    .resizable(false)
+                    .show(ui, |ui| {
+                        chrome::tab_strip(ui, tokens, browser, &mut actions)
+                    });
+            }
+            let toolbar = egui::Panel::top("toolbar")
                 .frame(theme::egui_style::toolbar_frame(tokens))
                 .exact_size(tokens.size.toolbar_height)
                 .resizable(false)
-                .show(ui, |ui| {
-                    ui.horizontal_centered(|ui| {
-                        ui.strong("custom-browser");
-                        ui.separator();
-                        let title = browser.and_then(Browser::title).unwrap_or_default();
-                        let url = browser
-                            .and_then(Browser::url)
-                            .map(|u| shorten(u.as_str()))
-                            .unwrap_or_default();
-                        ui.label(title);
-                        ui.weak(url);
-                    });
+                .show(ui, |ui| match browser {
+                    Some(browser) => {
+                        chrome::toolbar(ui, tokens, browser, chrome_state, &mut actions)
+                    }
+                    None => {
+                        ui.horizontal_centered(|ui| ui.label("Starting Servo…"));
+                    }
                 });
+            chrome::bottom_border(ui, tokens, toolbar.response.rect);
             if let Some(error) = &theme.error {
                 // Say what is wrong with the tokens file until it is fixed.
                 egui::Panel::top("theme-error")
@@ -222,11 +258,20 @@ impl Gfx {
                     match &page_texture {
                         Some(tex) => {
                             // Show the frame at 1:1 device pixels, anchored top-left, so a
-                            // frame from before a resize is never stretched.
+                            // frame from before a resize is never stretched. Painted directly:
+                            // an `egui::Image` widget sizes itself from the texture's pixel
+                            // count as if pixels were points, which with display scaling
+                            // above 100% (common on Windows) blew the page up and centred
+                            // it, so clicks landed in the wrong place.
                             let size = tex.resolution_vec2() / ui.ctx().pixels_per_point();
-                            ui.put(
+                            ui.painter().image(
+                                tex.id(),
                                 egui::Rect::from_min_size(page_rect.min, size),
-                                egui::Image::new(tex),
+                                egui::Rect::from_min_max(
+                                    egui::pos2(0.0, 0.0),
+                                    egui::pos2(1.0, 1.0),
+                                ),
+                                egui::Color32::WHITE,
                             );
                         }
                         None => {
@@ -234,16 +279,30 @@ impl Gfx {
                         }
                     }
                 });
+            // Over the page, show the pointer shape the page asks for (a hand over links,
+            // a text cursor over text).
+            let over_page = ui
+                .ctx()
+                .pointer_hover_pos()
+                .is_some_and(|p| page_rect.contains(p));
+            if let (true, Some(browser)) = (over_page, browser) {
+                ui.ctx()
+                    .set_cursor_icon(input::cursor_icon(browser.active().cursor()));
+            }
         });
         self.egui_state
             .handle_platform_output(&self.window, output.platform_output);
+        self.text_edit_focused = ctx.text_edit_focused();
+        report.actions = actions;
 
-        let ppp = output.pixels_per_point as f64;
-        self.page_origin =
-            PhysicalPosition::new(page_rect.min.x as f64 * ppp, page_rect.min.y as f64 * ppp);
+        let ppp = output.pixels_per_point;
+        self.page_rect = egui::Rect::from_min_max(
+            (page_rect.min.to_vec2() * ppp).to_pos2(),
+            (page_rect.max.to_vec2() * ppp).to_pos2(),
+        );
         if let Some(browser) = browser {
-            let width = (page_rect.width() as f64 * ppp).round() as u32;
-            let height = (page_rect.height() as f64 * ppp).round() as u32;
+            let width = self.page_rect.width().round() as u32;
+            let height = self.page_rect.height().round() as u32;
             browser.resize(PhysicalSize::new(width, height));
         }
 
@@ -304,7 +363,8 @@ impl Gfx {
 
     /// Initial size of the page area, before egui has laid anything out.
     fn initial_page_size(&self, tokens: &theme::Tokens) -> PhysicalSize<u32> {
-        let toolbar = (tokens.size.toolbar_height as f64 * self.window.scale_factor()) as u32;
+        let chrome = tokens.size.toolbar_height + tokens.size.tab_strip_height;
+        let toolbar = (chrome as f64 * self.window.scale_factor()) as u32;
         PhysicalSize::new(
             self.config.width,
             self.config.height.saturating_sub(toolbar).max(1),
@@ -337,11 +397,24 @@ fn start_url() -> Result<Url, String> {
 
 struct App {
     proxy: EventLoopProxy<AppEvent>,
+    /// Where searches go (see [`search`]).
+    search: Box<dyn search::SearchProvider>,
     url: Url,
     theme: ThemeState,
     gfx: Option<Gfx>,
     browser: Option<Browser>,
+    chrome: ChromeState,
     cursor: PhysicalPosition<f64>,
+    modifiers: ModifiersState,
+    /// The pointer was over the page at the last mouse move.
+    pointer_in_page: bool,
+    /// A mouse button went down over the page and has not come up yet. Moves and the
+    /// release keep going to the page, so dragging to select text works past its edge.
+    page_drag: bool,
+    window_focused: bool,
+    /// An input method (for example for Japanese) is in the middle of composing text, so
+    /// Enter confirms that text instead of loading the address.
+    ime_composing: bool,
     auto_close: bool,
     page_drawn: bool,
     /// Set when window or GPU setup fails, so the process exits non-zero.
@@ -353,6 +426,185 @@ impl App {
         eprintln!("{message}");
         self.failed = true;
         event_loop.exit();
+    }
+
+    /// The pointer position relative to the page's top-left corner, in physical pixels.
+    fn page_point(&self) -> Option<DevicePoint> {
+        let rect = self.gfx.as_ref()?.page_rect;
+        let (x, y) = (self.cursor.x as f32, self.cursor.y as f32);
+        Some(DevicePoint::new(x - rect.min.x, y - rect.min.y))
+    }
+
+    fn pointer_over_page(&self) -> bool {
+        self.gfx.as_ref().is_some_and(|gfx| {
+            gfx.page_rect
+                .contains(egui::pos2(self.cursor.x as f32, self.cursor.y as f32))
+        })
+    }
+
+    /// Carry out something the person asked for in the chrome or with a shortcut.
+    fn apply(&mut self, action: Action) {
+        let Some(browser) = self.browser.as_mut() else {
+            return;
+        };
+        match action {
+            Action::Back => {
+                if browser.active().can_go_back() {
+                    browser.active().go_back(1);
+                }
+            }
+            Action::Forward => {
+                if browser.active().can_go_forward() {
+                    browser.active().go_forward(1);
+                }
+            }
+            Action::Reload => browser.active().reload(),
+            Action::Navigate(text) => {
+                if let Some(url) = address::parse(&text, self.search.as_ref()) {
+                    println!("loading {}", shorten(url.as_str()));
+                    browser.active().load(url);
+                }
+            }
+            Action::NewTab => {
+                browser.open_tab(new_tab_url());
+                self.chrome.focus_address = true;
+            }
+            Action::SelectTab(index) => browser.select(index),
+            Action::CloseTab(index) => close_tab(browser, &mut self.chrome, index),
+            Action::CloseActiveTab => {
+                let index = browser.active_index();
+                close_tab(browser, &mut self.chrome, index);
+            }
+            Action::NextTab => {
+                let count = browser.tabs().len();
+                browser.select((browser.active_index() + 1) % count);
+            }
+            Action::PreviousTab => {
+                let count = browser.tabs().len();
+                browser.select((browser.active_index() + count - 1) % count);
+            }
+            Action::FocusAddressBar => self.chrome.focus_address = true,
+            Action::FocusPage => {
+                if let Some(gfx) = &self.gfx {
+                    gfx.egui_state
+                        .egui_ctx()
+                        .memory_mut(|m| m.stop_text_input());
+                }
+            }
+        }
+        // Forget typed-but-not-loaded text of tabs that are gone.
+        let open: Vec<_> = browser.tabs().iter().map(|w| w.id()).collect();
+        self.chrome.drafts.retain(|id, _| open.contains(id));
+        if let Some(gfx) = &self.gfx {
+            gfx.window.request_redraw();
+        }
+    }
+
+    /// Tell Servo whether the page has the keyboard, so it shows (or hides) the text caret.
+    fn update_page_focus(&self) {
+        if let (Some(browser), Some(gfx)) = (&self.browser, &self.gfx) {
+            browser
+                .active()
+                .set_focused(self.window_focused && !gfx.text_edit_focused);
+        }
+    }
+
+    /// Forward a mouse button to the page, if it happened over the page (or ends a drag
+    /// that started there).
+    fn mouse_button(&mut self, state: ElementState, button: MouseButton) -> Option<Action> {
+        let over_page = self.pointer_over_page();
+        if state == ElementState::Pressed {
+            // The mouse's own back and forward buttons work anywhere in the window.
+            match button {
+                MouseButton::Back => return Some(Action::Back),
+                MouseButton::Forward => return Some(Action::Forward),
+                _ => {}
+            }
+        }
+        let send = match state {
+            ElementState::Pressed => over_page,
+            ElementState::Released => over_page || self.page_drag,
+        };
+        if !send {
+            return None;
+        }
+        self.page_drag = state == ElementState::Pressed;
+        let point = self.page_point()?;
+        let browser = self.browser.as_ref()?;
+        browser.send_input(input::mouse_button(state, button, point));
+        (state == ElementState::Pressed).then_some(Action::FocusPage)
+    }
+
+    fn mouse_moved(&mut self) {
+        let over_page = self.pointer_over_page();
+        let was_over_page = std::mem::replace(&mut self.pointer_in_page, over_page);
+        let (Some(browser), Some(point)) = (&self.browser, self.page_point()) else {
+            return;
+        };
+        if over_page || self.page_drag {
+            browser.send_input(InputEvent::MouseMove(MouseMoveEvent::new(point.into())));
+        } else if was_over_page {
+            browser.send_input(InputEvent::MouseLeftViewport(
+                MouseLeftViewportEvent::default(),
+            ));
+        }
+    }
+}
+
+/// The page a new tab opens with.
+fn new_tab_url() -> Url {
+    Url::parse(NEW_TAB_PAGE).expect("NEW_TAB_PAGE is a valid URL")
+}
+
+/// Close a tab. Closing the last one leaves a fresh blank tab, so the window stays open.
+fn close_tab(browser: &mut Browser, chrome: &mut ChromeState, index: usize) {
+    if browser.tabs().len() == 1 {
+        browser.open_tab(new_tab_url());
+        chrome.focus_address = true;
+    }
+    browser.close(index);
+}
+
+/// The Enter key (main or keypad), whatever the input method made of it.
+fn is_enter(key: &KeyEvent) -> bool {
+    matches!(key.logical_key, Key::Named(NamedKey::Enter))
+        || matches!(
+            key.physical_key,
+            PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter)
+        )
+}
+
+/// Browser keyboard shortcuts. These work wherever the keyboard is (page or address bar).
+fn shortcut(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
+    if event.state != ElementState::Pressed {
+        return None;
+    }
+    let mac = cfg!(target_os = "macos");
+    // Cmd on a Mac, Ctrl elsewhere.
+    let command = if mac {
+        mods.super_key()
+    } else {
+        mods.control_key()
+    };
+    match &event.logical_key {
+        Key::Named(NamedKey::F5) => Some(Action::Reload),
+        Key::Named(NamedKey::Tab) if mods.control_key() => Some(if mods.shift_key() {
+            Action::PreviousTab
+        } else {
+            Action::NextTab
+        }),
+        Key::Named(NamedKey::ArrowLeft) if !mac && mods.alt_key() => Some(Action::Back),
+        Key::Named(NamedKey::ArrowRight) if !mac && mods.alt_key() => Some(Action::Forward),
+        Key::Character(c) if command && !mods.alt_key() => match c.to_lowercase().as_str() {
+            "t" => Some(Action::NewTab),
+            "w" => Some(Action::CloseActiveTab),
+            "l" => Some(Action::FocusAddressBar),
+            "r" => Some(Action::Reload),
+            "[" if mac => Some(Action::Back),
+            "]" if mac => Some(Action::Forward),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -393,27 +645,41 @@ impl ApplicationHandler<AppEvent> for App {
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: AppEvent) {
         match event {
             AppEvent::WakeServo => {
-                if let Some(browser) = &self.browser {
+                if let Some(browser) = &mut self.browser {
                     browser.spin();
+                    if browser.update() {
+                        self.chrome.focus_address = false;
+                    }
+                    for (tab, query) in browser.take_searches() {
+                        let target = browser.tabs().iter().find(|w| w.id() == tab);
+                        if let (Some(webview), Some(url)) =
+                            (target, self.search.results_url(&query))
+                        {
+                            println!("searching {} for {query:?}", self.search.name());
+                            webview.load(url);
+                        }
+                    }
                 }
             }
-            AppEvent::TokensReloaded(Ok(tokens)) => {
-                println!("theme: reloaded");
-                if let Some(gfx) = self.gfx.as_mut() {
-                    gfx.apply_tokens(&tokens);
+            AppEvent::TokensReloaded(reload) => match *reload {
+                Ok(tokens) => {
+                    println!("theme: reloaded");
+                    if let Some(gfx) = self.gfx.as_mut() {
+                        gfx.apply_tokens(&tokens);
+                    }
+                    self.theme = ThemeState {
+                        tokens,
+                        error: None,
+                    };
                 }
-                self.theme = ThemeState {
-                    tokens,
-                    error: None,
-                };
-            }
-            AppEvent::TokensReloaded(Err(err)) => {
-                eprintln!("theme: {err}");
-                self.theme.error = Some(err);
-                if let Some(gfx) = &self.gfx {
-                    gfx.window.request_redraw();
+                Err(err) => {
+                    eprintln!("theme: {err}");
+                    self.theme.error = Some(err);
+                    if let Some(gfx) = &self.gfx {
+                        gfx.window.request_redraw();
+                    }
                 }
-            }
+            },
         }
     }
 
@@ -422,10 +688,40 @@ impl ApplicationHandler<AppEvent> for App {
         if let Some(browser) = &self.browser {
             browser.spin();
         }
+
+        // Keyboard: browser shortcuts first, then the address bar if it is being typed
+        // in, otherwise the page.
+        if let WindowEvent::KeyboardInput { event: key, .. } = &event {
+            if let Some(action) = shortcut(key, self.modifiers) {
+                self.apply(action);
+                return;
+            }
+            if !gfx.text_edit_focused {
+                if let Some(browser) = &self.browser {
+                    browser.send_input(input::keyboard(key, self.modifiers));
+                }
+                return;
+            }
+            // Enter in the address bar is spotted here as well as by egui. On Windows,
+            // when an input method is switched on for the field, Windows hands Enter to
+            // the input method and egui never sees it. The physical key is still Enter.
+            if key.state == ElementState::Pressed && !self.ime_composing && is_enter(key) {
+                self.chrome.submit_address = true;
+                gfx.window.request_redraw();
+            }
+        }
+        if let WindowEvent::Ime(ime) = &event {
+            self.ime_composing = match ime {
+                Ime::Preedit(text, _) => !text.is_empty(),
+                Ime::Enabled | Ime::Commit(_) | Ime::Disabled => false,
+            };
+        }
+
         let response = gfx.egui_state.on_window_event(&gfx.window, &event);
         if response.repaint {
             gfx.window.request_redraw();
         }
+        let mut action = None;
         match event {
             WindowEvent::CloseRequested => {
                 println!("close requested, exiting");
@@ -433,13 +729,38 @@ impl ApplicationHandler<AppEvent> for App {
             }
             WindowEvent::Resized(size) => gfx.resize(size.width, size.height),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                if let Some(browser) = &self.browser {
+                if let Some(browser) = &mut self.browser {
                     browser.set_scale_factor(scale_factor);
                 }
             }
-            WindowEvent::CursorMoved { position, .. } => self.cursor = position,
+            WindowEvent::Focused(focused) => {
+                self.window_focused = focused;
+                self.update_page_focus();
+            }
+            WindowEvent::ModifiersChanged(mods) => self.modifiers = mods.state(),
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = position;
+                self.mouse_moved();
+            }
+            WindowEvent::CursorLeft { .. } => {
+                if std::mem::take(&mut self.pointer_in_page)
+                    && let Some(browser) = &self.browser
+                {
+                    browser.send_input(InputEvent::MouseLeftViewport(
+                        MouseLeftViewportEvent::default(),
+                    ));
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                action = self.mouse_button(state, button);
+            }
             WindowEvent::MouseWheel { delta, .. } => {
-                let Some(browser) = &self.browser else { return };
+                let (Some(browser), Some(at)) = (&self.browser, self.page_point()) else {
+                    return;
+                };
+                if !self.pointer_in_page {
+                    return;
+                }
                 let (dx, dy, mode) = match delta {
                     // 76 px per line matches Servo's own winit example.
                     MouseScrollDelta::LineDelta(x, y) => {
@@ -447,18 +768,27 @@ impl ApplicationHandler<AppEvent> for App {
                     }
                     MouseScrollDelta::PixelDelta(p) => (p.x, p.y, WheelMode::DeltaPixel),
                 };
-                let at = DevicePoint::new(
-                    (self.cursor.x - gfx.page_origin.x) as f32,
-                    (self.cursor.y - gfx.page_origin.y) as f32,
-                );
-                browser.scroll(dx, dy, mode, at);
+                browser.send_input(InputEvent::Wheel(WheelEvent::new(
+                    WheelDelta {
+                        x: dx,
+                        y: dy,
+                        z: 0.0,
+                        mode,
+                    },
+                    at.into(),
+                    input::modifiers(self.modifiers),
+                )));
             }
             WindowEvent::RedrawRequested => {
-                let report = gfx.render(self.browser.as_ref(), &self.theme);
+                let report = gfx.render(self.browser.as_ref(), &self.theme, &mut self.chrome);
                 if report.presented && report.new_page_content && !self.page_drawn {
                     self.page_drawn = true;
                     println!("first Servo frame drawn in the window");
                 }
+                for action in report.actions {
+                    self.apply(action);
+                }
+                self.update_page_focus();
                 let loaded = self.browser.as_ref().is_some_and(Browser::load_complete);
                 if self.auto_close && self.page_drawn && loaded {
                     println!("page loaded and drawn, auto-closing");
@@ -466,6 +796,9 @@ impl ApplicationHandler<AppEvent> for App {
                 }
             }
             _ => {}
+        }
+        if let Some(action) = action {
+            self.apply(action);
         }
     }
 }
@@ -485,19 +818,32 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
     let tokens_path = theme::tokens_path();
     let (tokens, error) = theme::load_startup(&tokens_path);
 
+    let (search, search_error) = search::load(&search::settings_path());
+    if let Some(err) = search_error {
+        eprintln!("search: {err}");
+    }
+    println!("search: {}", search.name());
+
     let event_loop = EventLoop::<AppEvent>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let proxy = event_loop.create_proxy();
     theme::watch::spawn(tokens_path, move |reload| {
-        let _ = proxy.send_event(AppEvent::TokensReloaded(reload));
+        let _ = proxy.send_event(AppEvent::TokensReloaded(Box::new(reload)));
     });
     let mut app = App {
         proxy: event_loop.create_proxy(),
+        search,
         url,
         theme: ThemeState { tokens, error },
         gfx: None,
         browser: None,
+        chrome: ChromeState::default(),
         cursor: PhysicalPosition::new(0.0, 0.0),
+        modifiers: ModifiersState::empty(),
+        pointer_in_page: false,
+        page_drag: false,
+        window_focused: true,
+        ime_composing: false,
         auto_close: std::env::var_os("SMOKE_TEST_AUTOCLOSE").is_some(),
         page_drawn: false,
         failed: false,
