@@ -1,11 +1,15 @@
-//! One Servo web view, rendered off-screen and handed to the egui chrome as an image.
+//! Servo web views (one per tab), rendered off-screen and handed to the egui chrome as an
+//! image.
 //!
 //! Servo draws with OpenGL, while the chrome draws with wgpu. The simplest path that works
 //! on Linux, macOS and Windows alike is to let Servo render into its own off-screen GL
 //! context ([`SoftwareRenderingContext`]), read the finished frame back to the CPU, and
 //! upload it as an egui texture. That costs a GPU -> CPU -> GPU copy per new page frame,
-//! which is fine for a first page but not for smooth video or animation. A later step can
+//! which is fine for ordinary pages but not for smooth video or animation. A later step can
 //! replace it with zero-copy texture sharing per platform.
+//!
+//! All tabs share that one rendering context. Only the selected tab's web view is shown in
+//! it; the others are hidden, so Servo stops painting (and throttles) them.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -13,9 +17,9 @@ use std::sync::Arc;
 
 use euclid::Scale;
 use servo::{
-    DeviceIntRect, DevicePoint, EventLoopWaker, InputEvent, LoadStatus, Modifiers,
+    CreateNewWebViewRequest, DeviceIntRect, EventLoopWaker, InputEvent, LoadStatus,
     RenderingContext, RgbaImage, Servo, ServoBuilder, SoftwareRenderingContext, WebView,
-    WebViewBuilder, WebViewDelegate, WheelDelta, WheelEvent, WheelMode,
+    WebViewBuilder, WebViewDelegate, WebViewId,
 };
 use url::Url;
 use winit::dpi::PhysicalSize;
@@ -36,35 +40,59 @@ impl EventLoopWaker for Waker {
     }
 }
 
-/// Receives page notifications from Servo.
-struct PageDelegate {
+/// Receives page notifications from Servo for every tab. Per-page facts (URL, title, load
+/// state, history) are read straight from the [`WebView`]; this only keeps what Servo
+/// hands over once and the browser has to act on.
+struct Delegate {
     window: Arc<Window>,
+    rendering_context: Rc<SoftwareRenderingContext>,
     frame_ready: Cell<bool>,
-    load_complete: Cell<bool>,
-    title: RefCell<Option<String>>,
-    url: RefCell<Option<Url>>,
+    /// Web views a page opened (a link with `target="_blank"`, or `window.open`).
+    opened: RefCell<Vec<WebView>>,
+    /// Web views whose page called `window.close()`.
+    closed: RefCell<Vec<WebViewId>>,
 }
 
-impl WebViewDelegate for PageDelegate {
+impl WebViewDelegate for Delegate {
     fn notify_new_frame_ready(&self, _webview: WebView) {
         self.frame_ready.set(true);
         self.window.request_redraw();
     }
 
-    fn notify_load_status_changed(&self, _webview: WebView, status: LoadStatus) {
-        if matches!(status, LoadStatus::Complete) {
-            self.load_complete.set(true);
-            self.window.request_redraw();
-        }
-    }
-
-    fn notify_page_title_changed(&self, _webview: WebView, title: Option<String>) {
-        *self.title.borrow_mut() = title;
+    fn notify_load_status_changed(&self, _webview: WebView, _status: LoadStatus) {
         self.window.request_redraw();
     }
 
-    fn notify_url_changed(&self, _webview: WebView, url: Url) {
-        *self.url.borrow_mut() = Some(url);
+    fn notify_page_title_changed(&self, _webview: WebView, _title: Option<String>) {
+        self.window.request_redraw();
+    }
+
+    fn notify_url_changed(&self, _webview: WebView, _url: Url) {
+        self.window.request_redraw();
+    }
+
+    fn notify_history_changed(&self, _webview: WebView, _entries: Vec<Url>, _current: usize) {
+        self.window.request_redraw();
+    }
+
+    fn notify_cursor_changed(&self, _webview: WebView, _cursor: servo::Cursor) {
+        self.window.request_redraw();
+    }
+
+    fn notify_closed(&self, webview: WebView) {
+        self.closed.borrow_mut().push(webview.id());
+        self.window.request_redraw();
+    }
+
+    fn request_create_new(&self, parent: WebView, request: CreateNewWebViewRequest) {
+        let webview = request
+            .builder(self.rendering_context.clone())
+            .hidpi_scale_factor(parent.hidpi_scale_factor())
+            .delegate(parent.delegate())
+            .build();
+        // The new web view must stay alive, or Servo drops it straight away. It becomes a
+        // tab in [`Browser::update`].
+        self.opened.borrow_mut().push(webview);
         self.window.request_redraw();
     }
 }
@@ -72,8 +100,11 @@ impl WebViewDelegate for PageDelegate {
 pub struct Browser {
     servo: Servo,
     rendering_context: Rc<SoftwareRenderingContext>,
-    webview: WebView,
-    delegate: Rc<PageDelegate>,
+    delegate: Rc<Delegate>,
+    /// One web view per tab, in tab-strip order. Never empty.
+    tabs: Vec<WebView>,
+    active: usize,
+    scale: f64,
 }
 
 impl Browser {
@@ -97,30 +128,118 @@ impl Browser {
             .build();
         servo.setup_logging();
 
-        let delegate = Rc::new(PageDelegate {
+        let delegate = Rc::new(Delegate {
             window: window.clone(),
+            rendering_context: rendering_context.clone(),
             frame_ready: Cell::new(false),
-            load_complete: Cell::new(false),
-            title: RefCell::new(None),
-            url: RefCell::new(None),
+            opened: RefCell::new(Vec::new()),
+            closed: RefCell::new(Vec::new()),
         });
-        let webview = WebViewBuilder::new(&servo, rendering_context.clone())
-            .url(url)
-            .hidpi_scale_factor(Scale::new(window.scale_factor() as f32))
-            .delegate(delegate.clone())
-            .build();
-
-        Ok(Self {
+        let mut browser = Self {
             servo,
             rendering_context,
-            webview,
             delegate,
-        })
+            tabs: Vec::new(),
+            active: 0,
+            scale: window.scale_factor(),
+        };
+        browser.open_tab(url);
+        Ok(browser)
     }
 
     /// Let Servo process pending messages. Call this whenever the event loop wakes.
     pub fn spin(&self) {
         self.servo.spin_event_loop();
+    }
+
+    /// Turn tabs that pages opened or closed into real tab changes. Returns true if the
+    /// tab list changed.
+    pub fn update(&mut self) -> bool {
+        let opened = std::mem::take(&mut *self.delegate.opened.borrow_mut());
+        let closed = std::mem::take(&mut *self.delegate.closed.borrow_mut());
+        let changed = !opened.is_empty() || !closed.is_empty();
+        for webview in opened {
+            // Put a page-opened tab right after the tab that opened it, and switch to it.
+            let at = (self.active + 1).min(self.tabs.len());
+            self.tabs.insert(at, webview);
+            self.select(at);
+        }
+        for id in closed {
+            if let Some(index) = self.tabs.iter().position(|w| w.id() == id) {
+                self.close(index);
+            }
+        }
+        changed
+    }
+
+    /// Open `url` in a new tab after the current one, and switch to it.
+    pub fn open_tab(&mut self, url: Url) {
+        let webview = WebViewBuilder::new(&self.servo, self.rendering_context.clone())
+            .url(url)
+            .hidpi_scale_factor(Scale::new(self.scale as f32))
+            .delegate(self.delegate.clone())
+            .build();
+        let at = if self.tabs.is_empty() {
+            0
+        } else {
+            self.active + 1
+        };
+        self.tabs.insert(at, webview);
+        self.select(at);
+    }
+
+    /// Switch to the tab at `index`.
+    pub fn select(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        self.active = index;
+        for (i, webview) in self.tabs.iter().enumerate() {
+            if i == index {
+                webview.show();
+            } else {
+                webview.hide();
+                webview.set_focused(false);
+            }
+        }
+        // Repaint straight away so the old tab's picture does not linger.
+        self.delegate.frame_ready.set(true);
+        self.delegate.window.request_redraw();
+    }
+
+    /// Close the tab at `index`. Returns false (and closes nothing) if it is the last tab,
+    /// so there is always a page to show.
+    pub fn close(&mut self, index: usize) -> bool {
+        if index >= self.tabs.len() || self.tabs.len() == 1 {
+            return false;
+        }
+        // Dropping the last handle to a web view makes Servo shut it down.
+        self.tabs.remove(index);
+        let active = if index < self.active || self.active >= self.tabs.len() {
+            self.active.saturating_sub(1)
+        } else {
+            self.active
+        };
+        self.select(active);
+        true
+    }
+
+    pub fn tabs(&self) -> &[WebView] {
+        &self.tabs
+    }
+
+    pub fn active_index(&self) -> usize {
+        self.active
+    }
+
+    /// The selected tab's web view. Use it for back, forward, reload, load and input.
+    pub fn active(&self) -> &WebView {
+        &self.tabs[self.active]
+    }
+
+    /// Send a mouse or keyboard event to the selected tab's page.
+    pub fn send_input(&self, event: InputEvent) {
+        self.active().notify_input_event(event);
     }
 
     /// Size of the page area in physical pixels.
@@ -130,25 +249,20 @@ impl Browser {
 
     pub fn resize(&self, size: PhysicalSize<u32>) {
         if size.width > 0 && size.height > 0 && size != self.size() {
-            self.webview.resize(size);
+            // All tabs share the rendering context, so resizing one resizes them all.
+            self.active().resize(size);
         }
     }
 
-    pub fn set_scale_factor(&self, scale: f64) {
-        self.webview
-            .set_hidpi_scale_factor(Scale::new(scale as f32));
+    pub fn set_scale_factor(&mut self, scale: f64) {
+        self.scale = scale;
+        for webview in &self.tabs {
+            webview.set_hidpi_scale_factor(Scale::new(scale as f32));
+        }
     }
 
     pub fn load_complete(&self) -> bool {
-        self.delegate.load_complete.get()
-    }
-
-    pub fn title(&self) -> Option<String> {
-        self.delegate.title.borrow().clone()
-    }
-
-    pub fn url(&self) -> Option<Url> {
-        self.delegate.url.borrow().clone()
+        self.active().load_status() == LoadStatus::Complete
     }
 
     /// If Servo produced a new frame since the last call, paint it and return its pixels.
@@ -160,26 +274,11 @@ impl Browser {
             eprintln!("Servo GL context lost: {e:?}");
             return None;
         }
-        self.webview.paint();
+        self.active().paint();
         let size = self.size();
         let rect = DeviceIntRect::from_size(euclid::size2(size.width as i32, size.height as i32));
         let image = self.rendering_context.read_to_image(rect);
         self.rendering_context.present();
         image
-    }
-
-    /// Scroll the page. `delta` is in pixels (positive y scrolls up, like winit).
-    pub fn scroll(&self, dx: f64, dy: f64, mode: WheelMode, at: DevicePoint) {
-        self.webview
-            .notify_input_event(InputEvent::Wheel(WheelEvent::new(
-                WheelDelta {
-                    x: dx,
-                    y: dy,
-                    z: 0.0,
-                    mode,
-                },
-                at.into(),
-                Modifiers::default(),
-            )));
     }
 }

@@ -144,6 +144,56 @@ pub fn toolbar_frame(t: &Tokens) -> egui::Frame {
         .corner_radius(radius(t.rounding.toolbar))
 }
 
+/// The strip above the toolbar that holds the tabs. Tabs sit on its bottom edge.
+pub fn tab_strip_frame(t: &Tokens) -> egui::Frame {
+    egui::Frame::new()
+        .fill(t.color.tab_strip_background.into())
+        .inner_margin(Margin {
+            left: margin(t.spacing.toolbar_padding_x),
+            right: margin(t.spacing.toolbar_padding_x),
+            top: margin(t.spacing.toolbar_padding_y),
+            bottom: 0,
+        })
+}
+
+/// Background and text colour of one tab.
+pub fn tab_colors(t: &Tokens, selected: bool, hovered: bool) -> (Color32, Color32) {
+    let c = &t.color;
+    match (selected, hovered) {
+        (true, _) => (c.tab_background_active.into(), c.tab_text_active.into()),
+        (false, true) => (c.tab_background_hover.into(), c.tab_text_active.into()),
+        (false, false) => (c.tab_background.into(), c.tab_text.into()),
+    }
+}
+
+/// Corners of a tab: rounded on top, square where it meets the toolbar.
+pub fn tab_corners(t: &Tokens) -> CornerRadius {
+    let r = radius(t.rounding.tab);
+    CornerRadius {
+        nw: r.nw,
+        ne: r.ne,
+        sw: 0,
+        se: 0,
+    }
+}
+
+/// The address bar's frame. Its outline turns to the focus colour while you type in it.
+pub fn address_bar_frame(t: &Tokens, focused: bool) -> egui::Frame {
+    let border = if focused {
+        t.color.address_bar_border_focus
+    } else {
+        t.color.address_bar_border
+    };
+    egui::Frame::new()
+        .fill(t.color.input_background.into())
+        .stroke(Stroke::new(t.size.border_width, Color32::from(border)))
+        .corner_radius(radius(t.rounding.address_bar))
+        .inner_margin(Margin::symmetric(
+            margin(t.spacing.address_bar_padding_x),
+            0,
+        ))
+}
+
 /// A strip under the toolbar for messages such as a broken tokens file. It uses the panel
 /// background so error-coloured text stays readable whatever the toolbar colour is.
 pub fn banner_frame(t: &Tokens) -> egui::Frame {
