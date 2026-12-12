@@ -31,28 +31,16 @@ toolbar saying what is wrong and on which line. Fix it, save, and the message go
 | color | `warning`, `error` | Warning and error text |
 | color | `widget_background`, `_hover`, `_active` | Buttons at rest, under the mouse, pressed |
 | color | `widget_border`, `widget_border_hover` | Button outlines |
-| color | `input_background` | Text fields, including the address bar |
-| color | `address_bar_border`, `address_bar_border_focus` | Address bar outline, and while typing in it |
-| color | `tab_strip_background` | The strip behind the tabs |
-| color | `tab_background`, `_hover`, `_active` | Other tabs, a tab under the mouse, the selected tab |
-| color | `tab_text`, `tab_text_active` | Titles of other tabs, and of the selected tab |
-| color | `loading_indicator` | Spinner while a page loads |
+| color | `input_background` | Text fields |
 | size | `toolbar_height` | Full toolbar height, padding included |
 | size | `border_width` | Lines and outlines |
-| size | `widget_min_height`, `icon` | Smallest button height; checkbox and spinner size |
-| size | `tab_strip_height` | Height of the row of tabs |
-| size | `tab_max_width`, `tab_min_width` | Widest and narrowest a tab can be |
-| size | `nav_button` | Back, forward, reload, new-tab and close-tab buttons |
-| size | `address_bar_height` | Height of the address bar |
+| size | `widget_min_height`, `icon` | Smallest button height; checkbox size |
 | spacing | `item_x`, `item_y` | Gap between neighbouring items |
 | spacing | `toolbar_padding_x`, `toolbar_padding_y` | Space inside the toolbar's edges |
 | spacing | `button_padding_x`, `button_padding_y` | Space around a button's label |
 | spacing | `menu_padding`, `window_padding`, `indent` | Menus, floating windows, indented lists |
-| spacing | `tab_gap`, `tab_padding_x` | Gap between tabs; space inside a tab |
-| spacing | `address_bar_padding_x` | Space inside the address bar's edges |
-| rounding | `toolbar`, `widget`, `menu`, `window`, `tab`, `address_bar` | Corner radius; `0` is square |
+| rounding | `toolbar`, `widget`, `menu`, `window` | Corner radius; `0` is square |
 | font | `body`, `small`, `button`, `heading`, `monospace` | Text sizes |
-| font | `icon` | Arrows on the back, forward and reload buttons |
 
 You can leave tokens out of the file; missing ones use the built-in value. Names that do not
 exist are reported as errors so typos are caught.
