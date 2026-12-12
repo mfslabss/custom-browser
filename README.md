@@ -18,7 +18,7 @@ normal). Later runs start in seconds. To open a page straight away:
 ## Using it
 
 - **Address bar**: click it (or press Ctrl+L), type an address like `servo.org` or some
-  search words, and press Enter. Searches go to DuckDuckGo.
+  search words, and press Enter. Words that aren't an address are searched (see below).
 - **Back, forward, reload**: the buttons left of the address bar, or Alt+Left, Alt+Right
   and F5 (Cmd+[, Cmd+] and Cmd+R on a Mac). The mouse's side buttons work too.
 - **Tabs**: `+` or Ctrl+T opens a tab, click a tab to switch, `×`, a middle click or Ctrl+W
@@ -30,3 +30,21 @@ normal). Later runs start in seconds. To open a page straight away:
 
 All toolbar colours and sizes are in [`theme/tokens.json`](theme/README.md), and changes
 show up while the browser is running.
+
+## Choosing the search engine
+
+Searches from the address bar and the start page's box go through the browser's own
+small search layer (`src/search.rs`). Which search engine it uses is set in
+[`settings/search.json`](settings/search.json):
+
+```json
+{
+  "name": "DuckDuckGo",
+  "url": "https://duckduckgo.com/html/?q={query}"
+}
+```
+
+Put any search engine's address there, with `{query}` where the search words go, and
+restart the browser. For example `https://www.startpage.com/do/search?q={query}`. If the
+file has a mistake, the browser says so in the terminal and uses DuckDuckGo. To use a
+different file, set the `CUSTOM_BROWSER_SEARCH` environment variable to its path.

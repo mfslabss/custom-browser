@@ -2,17 +2,15 @@
 
 use url::Url;
 
-/// Search engine used when the text is not an address. `{}` is replaced by the search
-/// words. DuckDuckGo's plain HTML page works well in Servo.
-pub const SEARCH_URL: &str = "https://duckduckgo.com/html/?q={}";
+use crate::search::SearchProvider;
 
 /// Schemes that are taken as a full address when typed with their `:`.
 const SCHEMES: &[&str] = &["http", "https", "file", "data", "about", "view-source"];
 
 /// Turn address bar text into a URL: a full address, a bare domain such as `example.com`
-/// or `localhost:8000`, a path to a local file, or otherwise a web search.
+/// or `localhost:8000`, a path to a local file, or otherwise a search with `search`.
 /// Returns `None` for blank text.
-pub fn parse(input: &str) -> Option<Url> {
+pub fn parse(input: &str, search: &dyn SearchProvider) -> Option<Url> {
     let text = input.trim();
     if text.is_empty() {
         return None;
@@ -31,7 +29,7 @@ pub fn parse(input: &str) -> Option<Url> {
     if let Some(url) = local_file(text) {
         return Some(url);
     }
-    search(text)
+    search.results_url(text)
 }
 
 /// The text to show in the address bar for a page's URL. A blank page shows nothing, so
@@ -41,11 +39,6 @@ pub fn display(url: Option<&Url>) -> String {
         Some(url) if url.as_str() != "about:blank" => url.to_string(),
         _ => String::new(),
     }
-}
-
-fn search(text: &str) -> Option<Url> {
-    let words: String = url::form_urlencoded::byte_serialize(text.as_bytes()).collect();
-    Url::parse(&SEARCH_URL.replace("{}", &words)).ok()
 }
 
 /// `example.com`, `example.com/path`, `localhost`, `localhost:3000`, `192.168.1.1:80`: no
@@ -94,7 +87,10 @@ mod tests {
     use super::*;
 
     fn p(text: &str) -> String {
-        parse(text).map(String::from).unwrap_or_default()
+        let search = crate::search::Settings::default().provider().unwrap();
+        parse(text, search.as_ref())
+            .map(String::from)
+            .unwrap_or_default()
     }
 
     #[test]
@@ -137,7 +133,7 @@ mod tests {
 
     #[test]
     fn blank_text_loads_nothing() {
-        assert_eq!(parse("   "), None);
+        assert_eq!(p("   "), "");
     }
 
     #[test]

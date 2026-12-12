@@ -16,6 +16,7 @@ mod address;
 mod browser;
 mod chrome;
 mod input;
+mod search;
 mod theme;
 
 use std::sync::Arc;
@@ -41,7 +42,7 @@ h1{color:%231e1b4b}</style></head><body><h1>Hello from Servo</h1>\
 <p>This page is laid out and painted by Servo, then shown inside the egui window.</p>\
 <ul><li>HTML and CSS by Servo</li><li>Chrome by egui</li><li>Window by winit</li></ul>\
 <p>Type an address or a search in the bar above and press Enter. Try <a href=\"https://servo.org/\">servo.org</a>.</p>\
-<form action=\"https://duckduckgo.com/html/\"><input name=\"q\" placeholder=\"Search the web\" style=\"font-size:1.1em;padding:.4em\">\
+<form action=\"http://search.invalid/\"><input name=\"q\" placeholder=\"Search the web\" style=\"font-size:1.1em;padding:.4em\">\
  <button style=\"font-size:1.1em;padding:.4em\">Search</button></form></body></html>";
 
 /// What a new tab shows.
@@ -396,6 +397,8 @@ fn start_url() -> Result<Url, String> {
 
 struct App {
     proxy: EventLoopProxy<AppEvent>,
+    /// Where searches go (see [`search`]).
+    search: Box<dyn search::SearchProvider>,
     url: Url,
     theme: ThemeState,
     gfx: Option<Gfx>,
@@ -457,7 +460,7 @@ impl App {
             }
             Action::Reload => browser.active().reload(),
             Action::Navigate(text) => {
-                if let Some(url) = address::parse(&text) {
+                if let Some(url) = address::parse(&text, self.search.as_ref()) {
                     println!("loading {}", shorten(url.as_str()));
                     browser.active().load(url);
                 }
@@ -647,6 +650,15 @@ impl ApplicationHandler<AppEvent> for App {
                     if browser.update() {
                         self.chrome.focus_address = false;
                     }
+                    for (tab, query) in browser.take_searches() {
+                        let target = browser.tabs().iter().find(|w| w.id() == tab);
+                        if let (Some(webview), Some(url)) =
+                            (target, self.search.results_url(&query))
+                        {
+                            println!("searching {} for {query:?}", self.search.name());
+                            webview.load(url);
+                        }
+                    }
                 }
             }
             AppEvent::TokensReloaded(reload) => match *reload {
@@ -806,6 +818,12 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
     let tokens_path = theme::tokens_path();
     let (tokens, error) = theme::load_startup(&tokens_path);
 
+    let (search, search_error) = search::load(&search::settings_path());
+    if let Some(err) = search_error {
+        eprintln!("search: {err}");
+    }
+    println!("search: {}", search.name());
+
     let event_loop = EventLoop::<AppEvent>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let proxy = event_loop.create_proxy();
@@ -814,6 +832,7 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
     });
     let mut app = App {
         proxy: event_loop.create_proxy(),
+        search,
         url,
         theme: ThemeState { tokens, error },
         gfx: None,

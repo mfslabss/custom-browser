@@ -51,6 +51,8 @@ struct Delegate {
     opened: RefCell<Vec<WebView>>,
     /// Web views whose page called `window.close()`.
     closed: RefCell<Vec<WebViewId>>,
+    /// Words submitted from the start page's search box, for the search layer.
+    searches: RefCell<Vec<(WebViewId, String)>>,
 }
 
 impl WebViewDelegate for Delegate {
@@ -82,6 +84,18 @@ impl WebViewDelegate for Delegate {
     fn notify_closed(&self, webview: WebView) {
         self.closed.borrow_mut().push(webview.id());
         self.window.request_redraw();
+    }
+
+    fn request_navigation(&self, webview: WebView, request: servo::NavigationRequest) {
+        // The start page's search box submits to a reserved address. Catch it and let the
+        // browser's own search layer decide where the words go.
+        if let Some(query) = crate::search::internal_query(&request.url) {
+            request.deny();
+            self.searches.borrow_mut().push((webview.id(), query));
+            self.window.request_redraw();
+        } else {
+            request.allow();
+        }
     }
 
     fn request_create_new(&self, parent: WebView, request: CreateNewWebViewRequest) {
@@ -134,6 +148,7 @@ impl Browser {
             frame_ready: Cell::new(false),
             opened: RefCell::new(Vec::new()),
             closed: RefCell::new(Vec::new()),
+            searches: RefCell::new(Vec::new()),
         });
         let mut browser = Self {
             servo,
@@ -170,6 +185,11 @@ impl Browser {
             }
         }
         changed
+    }
+
+    /// Searches submitted from pages since the last call: which tab, and the words.
+    pub fn take_searches(&self) -> Vec<(WebViewId, String)> {
+        std::mem::take(&mut *self.delegate.searches.borrow_mut())
     }
 
     /// Open `url` in a new tab after the current one, and switch to it.
