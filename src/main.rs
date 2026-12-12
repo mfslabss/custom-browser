@@ -41,7 +41,8 @@ h1{color:%231e1b4b}</style></head><body><h1>Hello from Servo</h1>\
 <p>This page is laid out and painted by Servo, then shown inside the egui window.</p>\
 <ul><li>HTML and CSS by Servo</li><li>Chrome by egui</li><li>Window by winit</li></ul>\
 <p>Type an address or a search in the bar above and press Enter. Try <a href=\"https://servo.org/\">servo.org</a>.</p>\
-<p><input placeholder=\"Click here and type\" style=\"font-size:1.1em;padding:.4em\"></p></body></html>";
+<form action=\"https://duckduckgo.com/html/\"><input name=\"q\" placeholder=\"Search the web\" style=\"font-size:1.1em;padding:.4em\">\
+ <button style=\"font-size:1.1em;padding:.4em\">Search</button></form></body></html>";
 
 /// What a new tab shows.
 const NEW_TAB_PAGE: &str = "about:blank";
@@ -256,11 +257,20 @@ impl Gfx {
                     match &page_texture {
                         Some(tex) => {
                             // Show the frame at 1:1 device pixels, anchored top-left, so a
-                            // frame from before a resize is never stretched.
+                            // frame from before a resize is never stretched. Painted directly:
+                            // an `egui::Image` widget sizes itself from the texture's pixel
+                            // count as if pixels were points, which with display scaling
+                            // above 100% (common on Windows) blew the page up and centred
+                            // it, so clicks landed in the wrong place.
                             let size = tex.resolution_vec2() / ui.ctx().pixels_per_point();
-                            ui.put(
+                            ui.painter().image(
+                                tex.id(),
                                 egui::Rect::from_min_size(page_rect.min, size),
-                                egui::Image::new(tex),
+                                egui::Rect::from_min_max(
+                                    egui::pos2(0.0, 0.0),
+                                    egui::pos2(1.0, 1.0),
+                                ),
+                                egui::Color32::WHITE,
                             );
                         }
                         None => {
