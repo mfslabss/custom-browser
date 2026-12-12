@@ -24,14 +24,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install Linux windowing deps
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-x11-0 xvfb
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-x11-0 xvfb mesa-vulkan-drivers libvulkan1
       - name: cargo fmt
         run: cargo fmt --all -- --check
       - name: cargo build
         run: cargo build --all-targets --locked
       - name: cargo clippy
         run: cargo clippy --all-targets --locked -- -D warnings
-      - name: Smoke test (open a window under Xvfb)
+      - name: Smoke test (open window, draw one egui frame on software Vulkan under Xvfb)
         if: runner.os == 'Linux'
         env:
           SMOKE_TEST_AUTOCLOSE: "1"
