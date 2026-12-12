@@ -13,6 +13,10 @@ egui-wgpu = { version = "0.38.0", features = ["winit"] }
 # Pinned to the wgpu major that egui-wgpu 0.38 uses, so there is only one copy of wgpu.
 wgpu = "30.0.2"
 pollster = "1.0.3"
+servo = "0.9.0"
+url = "2.5.9"
+euclid = "0.22.14"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 
 [lints.rust]
 unsafe_code = "warn"
