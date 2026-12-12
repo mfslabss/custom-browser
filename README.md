@@ -29,7 +29,9 @@ normal). Later runs start in seconds. To open a page straight away:
 ## Changing the look
 
 All toolbar colours and sizes are in [`theme/tokens.json`](theme/README.md), and changes
-show up while the browser is running.
+show up while the browser is running. To change them visually, click **Theme** in the
+toolbar (or press Ctrl+Shift+E), click a tab, button or the address bar, and pick new
+colours and sizes; they are saved to the file for you.
 
 ## Choosing the search engine
 

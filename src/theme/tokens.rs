@@ -324,6 +324,75 @@ impl Tokens {
     }
 }
 
+/// The value of one token, as read or written by name (see [`Tokens::get`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TokenValue {
+    Color(Color),
+    Number(f32),
+}
+
+impl Tokens {
+    /// Every token name, such as `"color.accent"` or `"size.toolbar_height"`, in file order.
+    pub fn names() -> Vec<String> {
+        let mut names = Vec::new();
+        if let Ok(serde_json::Value::Object(sections)) = serde_json::to_value(Self::default()) {
+            for (section, value) in sections {
+                if let serde_json::Value::Object(tokens) = value {
+                    names.extend(tokens.keys().map(|token| format!("{section}.{token}")));
+                }
+            }
+        }
+        names
+    }
+
+    /// Read one token by name, such as `"color.accent"`.
+    pub fn get(&self, name: &str) -> Option<TokenValue> {
+        let value = serde_json::to_value(self).ok()?;
+        let value = value.pointer(&pointer(name)?)?;
+        match value {
+            serde_json::Value::String(text) => Color::parse(text).ok().map(TokenValue::Color),
+            serde_json::Value::Number(n) => n.as_f64().map(|n| TokenValue::Number(n as f32)),
+            _ => None,
+        }
+    }
+
+    /// Change one token by name. The new set of tokens is checked like a file would be;
+    /// if it is not valid, nothing changes and the error says why.
+    pub fn set(&mut self, name: &str, value: TokenValue) -> Result<(), String> {
+        let mut json = serde_json::to_value(&*self).map_err(|e| e.to_string())?;
+        let slot = pointer(name)
+            .and_then(|p| json.pointer_mut(&p))
+            .ok_or_else(|| format!("there is no token called {name}"))?;
+        *slot = match value {
+            TokenValue::Color(color) => serde_json::Value::String(color.to_string()),
+            TokenValue::Number(n) => serde_json::json!(n),
+        };
+        let tokens: Self = serde_json::from_value(json).map_err(|e| e.to_string())?;
+        tokens.validate()?;
+        *self = tokens;
+        Ok(())
+    }
+
+    /// The allowed range of a number token.
+    pub fn range(&self, name: &str) -> Option<std::ops::RangeInclusive<f32>> {
+        self.numbers()
+            .into_iter()
+            .find(|t| t.name == name)
+            .map(|t| t.min..=t.max)
+    }
+
+    /// The tokens as the text of a tokens file.
+    pub fn to_file_text(&self) -> String {
+        serde_json::to_string_pretty(self).expect("tokens always serialise") + "\n"
+    }
+}
+
+/// `"color.accent"` -> `"/color/accent"`, for looking a token up in JSON.
+fn pointer(name: &str) -> Option<String> {
+    let (section, token) = name.split_once('.')?;
+    Some(format!("/{section}/{token}"))
+}
+
 /// One number token, as listed by [`Tokens::numbers`].
 #[derive(Debug, Clone, Copy)]
 pub struct NumberToken {

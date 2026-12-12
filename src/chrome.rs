@@ -13,6 +13,7 @@ use servo::{LoadStatus, WebView, WebViewId};
 
 use crate::address;
 use crate::browser::Browser;
+use crate::editor::Element;
 use crate::theme::{self, Tokens};
 
 /// Something the person asked the browser to do.
@@ -32,6 +33,8 @@ pub enum Action {
     FocusAddressBar,
     /// The page was clicked: keyboard input goes to it from now on.
     FocusPage,
+    /// Turn the theme editor's edit mode on or off.
+    ToggleEditor,
 }
 
 /// What the chrome remembers between frames.
@@ -43,6 +46,25 @@ pub struct ChromeState {
     pub focus_address: bool,
     /// Enter was pressed in the address bar (seen in the raw key events, see `main.rs`).
     pub submit_address: bool,
+    /// The theme editor is in edit mode (the toolbar's Theme button shows as pressed).
+    pub editing: bool,
+    /// Every part of the chrome drawn this frame and where, back to front, so the theme
+    /// editor can tell what was clicked.
+    pub regions: Vec<(Rect, Element)>,
+    /// Where the Theme button is this frame.
+    pub editor_toggle: Option<Rect>,
+}
+
+impl ChromeState {
+    /// Record that `element` was drawn at `rect`, on top of what was recorded before.
+    pub fn mark(&mut self, rect: Rect, element: Element) {
+        self.regions.push((rect, element));
+    }
+
+    /// Record a background, such as a whole panel, behind everything recorded so far.
+    pub fn mark_behind(&mut self, rect: Rect, element: Element) {
+        self.regions.insert(0, (rect, element));
+    }
 }
 
 pub fn address_bar_id() -> egui::Id {
@@ -82,7 +104,13 @@ fn cmd() -> &'static str {
 }
 
 /// The row of tabs, with a button at the end to open a new one.
-pub fn tab_strip(ui: &mut Ui, t: &Tokens, browser: &Browser, actions: &mut Vec<Action>) {
+pub fn tab_strip(
+    ui: &mut Ui,
+    t: &Tokens,
+    browser: &Browser,
+    state: &mut ChromeState,
+    actions: &mut Vec<Action>,
+) {
     let gap = t.spacing.tab_gap;
     let button = t.size.nav_button;
     let count = browser.tabs().len().max(1) as f32;
@@ -102,6 +130,7 @@ pub fn tab_strip(ui: &mut Ui, t: &Tokens, browser: &Browser, actions: &mut Vec<A
                 selected,
                 vec2(width, height),
                 index,
+                state,
                 actions,
             );
         }
@@ -112,6 +141,7 @@ pub fn tab_strip(ui: &mut Ui, t: &Tokens, browser: &Browser, actions: &mut Vec<A
                     .frame_when_inactive(false),
             )
             .on_hover_text(format!("New tab ({}+T)", cmd()));
+        state.mark(new_tab.rect, Element::NewTabButton);
         if new_tab.clicked() {
             actions.push(Action::NewTab);
         }
@@ -125,9 +155,16 @@ fn tab(
     selected: bool,
     size: egui::Vec2,
     index: usize,
+    state: &mut ChromeState,
     actions: &mut Vec<Action>,
 ) {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    let element = if selected {
+        Element::SelectedTab
+    } else {
+        Element::Tab
+    };
+    state.mark(rect, element);
     let hovered = ui.rect_contains_pointer(rect);
     let (background, text_color) = theme::egui_style::tab_colors(t, selected, hovered);
     ui.painter()
@@ -152,6 +189,7 @@ fn tab(
             .size(icon)
             .color(t.color.loading_indicator)
             .paint_at(ui, spinner_rect);
+        state.mark(spinner_rect, Element::LoadingIndicator);
         text_left += icon + t.spacing.item_x / 2.0;
     }
 
@@ -167,6 +205,7 @@ fn tab(
     let close = ui
         .put(close_rect, Button::new("×").frame_when_inactive(false))
         .on_hover_text(format!("Close tab ({}+W)", cmd()));
+    state.mark(close.rect, Element::CloseTabButton);
     if close.clicked() || response.middle_clicked() {
         actions.push(Action::CloseTab(index));
     } else if response.clicked() {
@@ -203,6 +242,7 @@ pub fn toolbar(
                 Button::new(icon("←", t)).min_size(button),
             )
             .on_hover_text(format!("Back ({back_key})"));
+        state.mark(back.rect, Element::NavButton);
         if back.clicked() {
             actions.push(Action::Back);
         }
@@ -212,14 +252,30 @@ pub fn toolbar(
                 Button::new(icon("→", t)).min_size(button),
             )
             .on_hover_text(format!("Forward ({forward_key})"));
+        state.mark(forward.rect, Element::NavButton);
         if forward.clicked() {
             actions.push(Action::Forward);
         }
         let reload = ui
             .add(Button::new(icon("↻", t)).min_size(button))
             .on_hover_text(format!("Reload ({}+R or F5)", cmd()));
+        state.mark(reload.rect, Element::NavButton);
         if reload.clicked() {
             actions.push(Action::Reload);
+        }
+        let theme_button = ui
+            .add(
+                Button::new("Theme")
+                    .selected(state.editing)
+                    .min_size(button),
+            )
+            .on_hover_text(format!(
+                "Edit the browser's colours and sizes ({}+Shift+E)",
+                cmd()
+            ));
+        state.editor_toggle = Some(theme_button.rect);
+        if theme_button.clicked() {
+            actions.push(Action::ToggleEditor);
         }
         address_bar(ui, t, webview, state, actions);
     });
@@ -247,7 +303,7 @@ fn address_bar(
 
     let height = t.size.address_bar_height - 2.0 * t.size.border_width;
     let icon = t.size.icon;
-    theme::egui_style::address_bar_frame(t, focused).show(ui, |ui| {
+    let frame = theme::egui_style::address_bar_frame(t, focused).show(ui, |ui| {
         ui.horizontal_centered(|ui| {
             let width = (ui.available_width() - icon - t.spacing.item_x).max(0.0);
             let output = TextEdit::singleline(&mut text)
@@ -298,12 +354,24 @@ fn address_bar(
                     .color(t.color.loading_indicator)
                     .paint_at(ui, spinner_rect);
             }
-        });
+            spinner_rect
+        })
+        .inner
     });
+    state.mark(frame.response.rect, Element::AddressBar);
+    if is_loading(webview) {
+        state.mark(frame.inner, Element::LoadingIndicator);
+    }
 }
 
 /// The line under the toolbar.
-pub fn bottom_border(ui: &Ui, t: &Tokens, rect: Rect) {
+pub fn bottom_border(ui: &Ui, t: &Tokens, rect: Rect, state: &mut ChromeState) {
+    // At least a few points tall, so a thin line is still easy to click in edit mode.
+    let pick_height = t.size.border_width.max(4.0);
+    state.mark(
+        Rect::from_min_max(pos2(rect.left(), rect.bottom() - pick_height), rect.max),
+        Element::ToolbarBorder,
+    );
     ui.painter().hline(
         rect.x_range(),
         rect.bottom() - t.size.border_width / 2.0,

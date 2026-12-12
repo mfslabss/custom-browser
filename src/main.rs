@@ -7,7 +7,8 @@
 //! forward, reload, address bar) are drawn by egui. See [`chrome`] and [`input`].
 //!
 //! The look of the chrome comes from design tokens in `theme/tokens.json` (see [`theme`]),
-//! reloaded live when the file changes.
+//! reloaded live when the file changes. The Theme button (or Ctrl+Shift+E) opens a visual
+//! editor for them, see [`editor`].
 //!
 //! Set `SMOKE_TEST_AUTOCLOSE=1` to close the window automatically once the page has loaded
 //! and a Servo frame with visible content has been drawn (used by headless CI).
@@ -15,14 +16,17 @@
 mod address;
 mod browser;
 mod chrome;
+mod editor;
 mod input;
 mod search;
 mod theme;
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use browser::Browser;
 use chrome::{Action, ChromeState};
+use editor::Editor;
 use servo::{
     DevicePoint, InputEvent, MouseLeftViewportEvent, MouseMoveEvent, WheelDelta, WheelEvent,
     WheelMode,
@@ -90,6 +94,8 @@ struct FrameReport {
     new_page_content: bool,
     /// What the person clicked or typed in the chrome.
     actions: Vec<Action>,
+    /// A token was changed in the theme editor.
+    tokens_changed: bool,
 }
 
 impl Gfx {
@@ -166,7 +172,9 @@ impl Gfx {
     fn render(
         &mut self,
         browser: Option<&Browser>,
-        theme: &ThemeState,
+        theme: &mut ThemeState,
+        editor: &mut Editor,
+        tokens_file: &str,
         chrome_state: &mut ChromeState,
     ) -> FrameReport {
         let mut report = FrameReport::default();
@@ -212,16 +220,41 @@ impl Gfx {
         let mut page_rect = egui::Rect::NOTHING;
         let page_texture = self.page_texture.clone();
         let mut actions = Vec::new();
+        let mut tokens_changed = false;
+        chrome_state.regions.clear();
+        chrome_state.editing = editor.open;
+        chrome_state.editor_toggle = None;
         let output = ctx.run_ui(raw_input, |ui| {
+            if editor.open {
+                // The editor keeps egui's own dark look rather than the tokens, so it stays
+                // readable whatever colours are picked. Added first, so it runs the full
+                // height of the window.
+                let style = egui::Style {
+                    visuals: egui::Visuals::dark(),
+                    ..egui::Style::default()
+                };
+                egui::Panel::right("theme-editor")
+                    .frame(egui::Frame::side_top_panel(&style).inner_margin(10))
+                    .default_size(400.0)
+                    .min_size(300.0)
+                    .show(ui, |ui| {
+                        ui.set_style(style);
+                        tokens_changed =
+                            editor.panel(ui, &mut theme.tokens, tokens_file, theme.error.is_some());
+                    });
+            }
             let tokens = &theme.tokens;
+            let mut chrome_area = egui::Rect::NOTHING;
             if let Some(browser) = browser {
-                egui::Panel::top("tabs")
+                let tabs = egui::Panel::top("tabs")
                     .frame(theme::egui_style::tab_strip_frame(tokens))
                     .exact_size(tokens.size.tab_strip_height)
                     .resizable(false)
                     .show(ui, |ui| {
-                        chrome::tab_strip(ui, tokens, browser, &mut actions)
+                        chrome::tab_strip(ui, tokens, browser, chrome_state, &mut actions)
                     });
+                chrome_state.mark_behind(tabs.response.rect, editor::Element::TabStrip);
+                chrome_area = chrome_area.union(tabs.response.rect);
             }
             let toolbar = egui::Panel::top("toolbar")
                 .frame(theme::egui_style::toolbar_frame(tokens))
@@ -235,10 +268,12 @@ impl Gfx {
                         ui.horizontal_centered(|ui| ui.label("Starting Servo…"));
                     }
                 });
-            chrome::bottom_border(ui, tokens, toolbar.response.rect);
+            chrome_state.mark_behind(toolbar.response.rect, editor::Element::Toolbar);
+            chrome_area = chrome_area.union(toolbar.response.rect);
+            chrome::bottom_border(ui, tokens, toolbar.response.rect, chrome_state);
             if let Some(error) = &theme.error {
                 // Say what is wrong with the tokens file until it is fixed.
-                egui::Panel::top("theme-error")
+                let banner = egui::Panel::top("theme-error")
                     .frame(theme::egui_style::banner_frame(tokens))
                     .resizable(false)
                     .show(ui, |ui| {
@@ -250,6 +285,8 @@ impl Gfx {
                             ),
                         );
                     });
+                chrome_state.mark_behind(banner.response.rect, editor::Element::MessageStrip);
+                chrome_area = chrome_area.union(banner.response.rect);
             }
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
@@ -289,11 +326,25 @@ impl Gfx {
                 ui.ctx()
                     .set_cursor_icon(input::cursor_icon(browser.active().cursor()));
             }
+            // In edit mode, clicks on the tabs and toolbar pick a part to edit.
+            if editor.open
+                && editor.pick_layer(
+                    ui.ctx(),
+                    chrome_area,
+                    &chrome_state.regions,
+                    chrome_state.editor_toggle.unwrap_or(egui::Rect::NOTHING),
+                    // Bright and fixed, so the outline shows whatever the theme looks like.
+                    egui::Color32::from_rgb(0xff, 0x2d, 0xb4),
+                )
+            {
+                actions.push(Action::ToggleEditor);
+            }
         });
         self.egui_state
             .handle_platform_output(&self.window, output.platform_output);
         self.text_edit_focused = ctx.text_edit_focused();
         report.actions = actions;
+        report.tokens_changed = tokens_changed;
 
         let ppp = output.pixels_per_point;
         self.page_rect = egui::Rect::from_min_max(
@@ -401,6 +452,9 @@ struct App {
     search: Box<dyn search::SearchProvider>,
     url: Url,
     theme: ThemeState,
+    /// Where the tokens file is, for saving edits from the theme editor.
+    tokens_path: std::path::PathBuf,
+    editor: Editor,
     gfx: Option<Gfx>,
     browser: Option<Browser>,
     chrome: ChromeState,
@@ -442,8 +496,31 @@ impl App {
         })
     }
 
+    /// Write the tokens changed in the theme editor to the tokens file.
+    fn save_tokens(&mut self) {
+        let result = theme::save_file(&self.tokens_path, &self.theme.tokens);
+        match &result {
+            Ok(()) => println!("theme: saved {}", self.tokens_path.display()),
+            Err(err) => eprintln!("theme: {err}"),
+        }
+        self.editor.saved(result);
+        if let Some(gfx) = &self.gfx {
+            gfx.window.request_redraw();
+        }
+    }
+
     /// Carry out something the person asked for in the chrome or with a shortcut.
     fn apply(&mut self, action: Action) {
+        if action == Action::ToggleEditor {
+            self.editor.toggle();
+            if !self.editor.open && self.editor.has_unsaved_changes() {
+                self.save_tokens();
+            }
+            if let Some(gfx) = &self.gfx {
+                gfx.window.request_redraw();
+            }
+            return;
+        }
         let Some(browser) = self.browser.as_mut() else {
             return;
         };
@@ -484,6 +561,7 @@ impl App {
                 browser.select((browser.active_index() + count - 1) % count);
             }
             Action::FocusAddressBar => self.chrome.focus_address = true,
+            Action::ToggleEditor => {}
             Action::FocusPage => {
                 if let Some(gfx) = &self.gfx {
                     gfx.egui_state
@@ -600,6 +678,7 @@ fn shortcut(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
             "w" => Some(Action::CloseActiveTab),
             "l" => Some(Action::FocusAddressBar),
             "r" => Some(Action::Reload),
+            "e" if mods.shift_key() => Some(Action::ToggleEditor),
             "[" if mac => Some(Action::Back),
             "]" if mac => Some(Action::Forward),
             _ => None,
@@ -642,6 +721,18 @@ impl ApplicationHandler<AppEvent> for App {
         self.gfx = Some(gfx);
     }
 
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // Save theme edits once they have settled, and wake up in time to do it.
+        match self.editor.save_due() {
+            Some(due) if Instant::now() >= due => {
+                self.save_tokens();
+                event_loop.set_control_flow(ControlFlow::Wait);
+            }
+            Some(due) => event_loop.set_control_flow(ControlFlow::WaitUntil(due)),
+            None => event_loop.set_control_flow(ControlFlow::Wait),
+        }
+    }
+
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: AppEvent) {
         match event {
             AppEvent::WakeServo => {
@@ -661,6 +752,9 @@ impl ApplicationHandler<AppEvent> for App {
                     }
                 }
             }
+            // Edits from the theme editor that are not saved yet win over the file; the
+            // save that follows brings the file up to date.
+            AppEvent::TokensReloaded(_) if self.editor.has_unsaved_changes() => {}
             AppEvent::TokensReloaded(reload) => match *reload {
                 Ok(tokens) => {
                     println!("theme: reloaded");
@@ -724,6 +818,13 @@ impl ApplicationHandler<AppEvent> for App {
         let mut action = None;
         match event {
             WindowEvent::CloseRequested => {
+                if self.editor.has_unsaved_changes() {
+                    let result = theme::save_file(&self.tokens_path, &self.theme.tokens);
+                    if let Err(err) = &result {
+                        eprintln!("theme: {err}");
+                    }
+                    self.editor.saved(result);
+                }
                 println!("close requested, exiting");
                 event_loop.exit();
             }
@@ -780,7 +881,17 @@ impl ApplicationHandler<AppEvent> for App {
                 )));
             }
             WindowEvent::RedrawRequested => {
-                let report = gfx.render(self.browser.as_ref(), &self.theme, &mut self.chrome);
+                let tokens_file = self.tokens_path.display().to_string();
+                let report = gfx.render(
+                    self.browser.as_ref(),
+                    &mut self.theme,
+                    &mut self.editor,
+                    &tokens_file,
+                    &mut self.chrome,
+                );
+                if report.tokens_changed {
+                    gfx.apply_tokens(&self.theme.tokens);
+                }
                 if report.presented && report.new_page_content && !self.page_drawn {
                     self.page_drawn = true;
                     println!("first Servo frame drawn in the window");
@@ -827,7 +938,7 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
     let event_loop = EventLoop::<AppEvent>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let proxy = event_loop.create_proxy();
-    theme::watch::spawn(tokens_path, move |reload| {
+    theme::watch::spawn(tokens_path.clone(), move |reload| {
         let _ = proxy.send_event(AppEvent::TokensReloaded(Box::new(reload)));
     });
     let mut app = App {
@@ -835,6 +946,8 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
         search,
         url,
         theme: ThemeState { tokens, error },
+        tokens_path,
+        editor: Editor::default(),
         gfx: None,
         browser: None,
         chrome: ChromeState::default(),

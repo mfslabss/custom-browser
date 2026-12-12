@@ -14,6 +14,22 @@ If the file has a mistake (a typo in a name, a colour like `"red"` instead of `"
 a missing comma), the browser keeps the previous look and shows a red message under the
 toolbar saying what is wrong and on which line. Fix it, save, and the message goes away.
 
+## Changing the look with the visual editor
+
+1. Click **Theme** in the toolbar (or press Ctrl+Shift+E, Cmd+Shift+E on a Mac). An editor
+   panel opens on the right, and the tabs and toolbar stop reacting to clicks.
+2. Move the mouse over the tabs or toolbar: the part under it gets a pink outline. Click it.
+3. The panel lists the tokens that style that part. Click a colour swatch for a colour
+   picker, or type a hex colour next to it. Drag a number sideways, or double-click it and
+   type.
+4. The change shows straight away and is saved to `tokens.json` a moment later. "All tokens"
+   at the bottom of the panel lists every token.
+5. Click **Done** (or **Theme** again) to go back to browsing.
+
+The editor rewrites `tokens.json` with every token in it. If the file has a mistake, the
+editor waits until you fix it, so it never overwrites something you are typing by hand.
+Web pages are not editable this way yet; the editor covers the browser's own controls.
+
 ## What the values mean
 
 - **Colours** are `"#rrggbb"` (like `"#1e90ff"`), or `"#rrggbbaa"` where the last two digits
