@@ -153,6 +153,5 @@ cargo run
 `plugin install` also takes an `https://` address of a `.plugin.json` file. To go back to
 the look you had before your first pack, copy `theme/tokens.backup.json` over
 `theme/tokens.json`. `plugin remove midnight` deletes the installed pack but does not
-change the active look. The search engine pack is used once the search layer (from the
-browsing basics work) is on `main`; until then it only writes `settings/search.json`. The two example
+change the active look. The two example
 packs are in [`docs/plugin-examples/`](plugin-examples/).

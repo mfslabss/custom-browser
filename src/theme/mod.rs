@@ -34,6 +34,26 @@ pub fn load_file(path: &Path) -> Result<Tokens, String> {
     Tokens::from_json(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Write tokens to a file, as the theme editor does after a change. The text goes to a
+/// temporary file first and is then moved into place, so the file watcher (or a crash)
+/// never sees a half-written file.
+pub fn save_file(path: &Path, tokens: &Tokens) -> Result<(), String> {
+    let fail = |e: std::io::Error| format!("cannot save {}: {e}", path.display());
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(fail)?;
+    }
+    let text = tokens.to_file_text();
+    let temp = path.with_extension("json.saving");
+    std::fs::write(&temp, &text).map_err(fail)?;
+    if std::fs::rename(&temp, path).is_err() {
+        // Windows refuses the move while another program holds the file open in some
+        // ways; write it in place instead.
+        let _ = std::fs::remove_file(&temp);
+        std::fs::write(path, &text).map_err(fail)?;
+    }
+    Ok(())
+}
+
 /// Tokens to start with: the file if it is there and valid, otherwise the built-in values.
 /// The second value is a problem to show the user, if there was one.
 pub fn load_startup(path: &Path) -> (Tokens, Option<String>) {
@@ -66,7 +86,7 @@ mod tests {
     /// the code, run `UPDATE_TOKENS=1 cargo test`.
     #[test]
     fn default_file_matches_built_in_tokens() {
-        let expected = serde_json::to_string_pretty(&Tokens::default()).unwrap() + "\n";
+        let expected = Tokens::default().to_file_text();
         if std::env::var_os("UPDATE_TOKENS").is_some() {
             let path = concat!(env!("CARGO_MANIFEST_DIR"), "/theme/tokens.json");
             std::fs::write(path, &expected).unwrap();
@@ -106,6 +126,54 @@ mod tests {
         }
         assert!(tokens::Color::parse("#12345").is_err());
         assert!(tokens::Color::parse("1e90ff").is_err());
+    }
+
+    #[test]
+    fn tokens_by_name() {
+        use tokens::TokenValue;
+        let mut tokens = Tokens::default();
+        let names = Tokens::names();
+        assert_eq!(names.len(), 27 + tokens.numbers().len());
+        for name in &names {
+            assert!(tokens.get(name).is_some(), "{name} cannot be read");
+        }
+        assert_eq!(
+            tokens.get("color.accent"),
+            Some(TokenValue::Color(tokens.color.accent))
+        );
+        tokens
+            .set("size.toolbar_height", TokenValue::Number(52.5))
+            .unwrap();
+        assert_eq!(tokens.size.toolbar_height, 52.5);
+        let red = tokens::Color::rgb(255, 0, 0);
+        tokens
+            .set("color.tab_text", TokenValue::Color(red))
+            .unwrap();
+        assert_eq!(tokens.color.tab_text, red);
+        // Out of range, or breaking a rule between tokens: refused, nothing changes.
+        let before = tokens.clone();
+        assert!(tokens.set("font.body", TokenValue::Number(1.0)).is_err());
+        assert!(
+            tokens
+                .set("size.tab_min_width", TokenValue::Number(1999.0))
+                .is_err()
+        );
+        assert!(tokens.set("size.nope", TokenValue::Number(1.0)).is_err());
+        assert_eq!(tokens, before);
+        assert_eq!(tokens.range("font.body"), Some(4.0..=200.0));
+    }
+
+    #[test]
+    fn saved_file_loads_back() {
+        let dir = std::env::temp_dir().join(format!("tokens-save-{}", std::process::id()));
+        let path = dir.join("theme").join("tokens.json");
+        let mut tokens = Tokens::default();
+        tokens.color.accent = tokens::Color::rgba(1, 2, 3, 4);
+        save_file(&path, &tokens).unwrap();
+        save_file(&path, &tokens).unwrap();
+        assert_eq!(load_file(&path).unwrap(), tokens);
+        assert!(!path.with_extension("json.saving").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

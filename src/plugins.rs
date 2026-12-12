@@ -31,21 +31,11 @@ pub const EXTENSION: &str = ".plugin.json";
 /// Largest pack accepted, so a bad download cannot fill the disk or memory.
 pub const MAX_BYTES: usize = 1024 * 1024;
 
-/// Same setting as the search layer's (`src/search.rs`): where the search engine is read from.
-const SEARCH_PATH_ENV: &str = "CUSTOM_BROWSER_SEARCH";
-const SEARCH_DEFAULT_PATH: &str = "settings/search.json";
-
 /// The folder installed packs live in.
 pub fn plugins_dir() -> PathBuf {
     std::env::var_os(DIR_ENV)
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(DEFAULT_DIR))
-}
-
-fn search_path() -> PathBuf {
-    std::env::var_os(SEARCH_PATH_ENV)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(SEARCH_DEFAULT_PATH))
 }
 
 /// Which part of the browser a pack feeds.
@@ -127,7 +117,7 @@ impl Pack {
                     .search
                     .as_ref()
                     .ok_or("a search pack needs a \"search\" part")?;
-                check_search_url(&search.url)?;
+                crate::search::UrlTemplate::new(&search.name, &search.url)?;
             }
         }
         Ok(())
@@ -157,22 +147,6 @@ impl Pack {
             }
         })
     }
-}
-
-fn check_search_url(template: &str) -> Result<(), String> {
-    if !template.contains("{query}") {
-        return Err(format!(
-            "the search url must contain {{query}}: \"{template}\""
-        ));
-    }
-    let url = Url::parse(&template.replace("{query}", "test"))
-        .map_err(|e| format!("the search url \"{template}\" is not a valid address: {e}"))?;
-    if !matches!(url.scheme(), "https" | "http") {
-        return Err(format!(
-            "the search url must start with https://: \"{template}\""
-        ));
-    }
-    Ok(())
 }
 
 /// Check a pack and save it in `dir`. Returns the pack and whether it replaced one.
@@ -382,12 +356,18 @@ pub fn run_command() -> Option<ExitCode> {
                     );
                 })
         }
-        ("use", Some(id)) => {
-            use_pack(id, &dir, &crate::theme::tokens_path(), &search_path()).map(|path| {
-                println!("Turned on {id} by writing {}.", path.display());
-                println!("Themes change in a running browser right away; search engines at the next start.");
-            })
-        }
+        ("use", Some(id)) => use_pack(
+            id,
+            &dir,
+            &crate::theme::tokens_path(),
+            &crate::search::settings_path(),
+        )
+        .map(|path| {
+            println!("Turned on {id} by writing {}.", path.display());
+            println!(
+                "Themes change in a running browser right away; search engines at the next start."
+            );
+        }),
         ("remove", Some(id)) => remove(id, &dir).map(|()| println!("Removed {id}.")),
         _ => {
             println!("{USAGE}");

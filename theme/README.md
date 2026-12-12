@@ -14,6 +14,22 @@ If the file has a mistake (a typo in a name, a colour like `"red"` instead of `"
 a missing comma), the browser keeps the previous look and shows a red message under the
 toolbar saying what is wrong and on which line. Fix it, save, and the message goes away.
 
+## Changing the look with the visual editor
+
+1. Click **Theme** in the toolbar (or press Ctrl+Shift+E, Cmd+Shift+E on a Mac). An editor
+   panel opens on the right, and the tabs and toolbar stop reacting to clicks.
+2. Move the mouse over the tabs or toolbar: the part under it gets a pink outline. Click it.
+3. The panel lists the tokens that style that part. Click a colour swatch for a colour
+   picker, or type a hex colour next to it. Drag a number sideways, or double-click it and
+   type.
+4. The change shows straight away and is saved to `tokens.json` a moment later. "All tokens"
+   at the bottom of the panel lists every token.
+5. Click **Done** (or **Theme** again) to go back to browsing.
+
+The editor rewrites `tokens.json` with every token in it. If the file has a mistake, the
+editor waits until you fix it, so it never overwrites something you are typing by hand.
+Web pages are not editable this way yet; the editor covers the browser's own controls.
+
 ## What the values mean
 
 - **Colours** are `"#rrggbb"` (like `"#1e90ff"`), or `"#rrggbbaa"` where the last two digits
@@ -31,16 +47,28 @@ toolbar saying what is wrong and on which line. Fix it, save, and the message go
 | color | `warning`, `error` | Warning and error text |
 | color | `widget_background`, `_hover`, `_active` | Buttons at rest, under the mouse, pressed |
 | color | `widget_border`, `widget_border_hover` | Button outlines |
-| color | `input_background` | Text fields |
+| color | `input_background` | Text fields, including the address bar |
+| color | `address_bar_border`, `address_bar_border_focus` | Address bar outline, and while typing in it |
+| color | `tab_strip_background` | The strip behind the tabs |
+| color | `tab_background`, `_hover`, `_active` | Other tabs, a tab under the mouse, the selected tab |
+| color | `tab_text`, `tab_text_active` | Titles of other tabs, and of the selected tab |
+| color | `loading_indicator` | Spinner while a page loads |
 | size | `toolbar_height` | Full toolbar height, padding included |
 | size | `border_width` | Lines and outlines |
-| size | `widget_min_height`, `icon` | Smallest button height; checkbox size |
+| size | `widget_min_height`, `icon` | Smallest button height; checkbox and spinner size |
+| size | `tab_strip_height` | Height of the row of tabs |
+| size | `tab_max_width`, `tab_min_width` | Widest and narrowest a tab can be |
+| size | `nav_button` | Back, forward, reload, new-tab and close-tab buttons |
+| size | `address_bar_height` | Height of the address bar |
 | spacing | `item_x`, `item_y` | Gap between neighbouring items |
 | spacing | `toolbar_padding_x`, `toolbar_padding_y` | Space inside the toolbar's edges |
 | spacing | `button_padding_x`, `button_padding_y` | Space around a button's label |
 | spacing | `menu_padding`, `window_padding`, `indent` | Menus, floating windows, indented lists |
-| rounding | `toolbar`, `widget`, `menu`, `window` | Corner radius; `0` is square |
+| spacing | `tab_gap`, `tab_padding_x` | Gap between tabs; space inside a tab |
+| spacing | `address_bar_padding_x` | Space inside the address bar's edges |
+| rounding | `toolbar`, `widget`, `menu`, `window`, `tab`, `address_bar` | Corner radius; `0` is square |
 | font | `body`, `small`, `button`, `heading`, `monospace` | Text sizes |
+| font | `icon` | Arrows on the back, forward and reload buttons |
 
 You can leave tokens out of the file; missing ones use the built-in value. Names that do not
 exist are reported as errors so typos are caught.
