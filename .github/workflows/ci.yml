@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: build, fmt, clippy (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux windowing deps
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-x11-0 xvfb
+      - name: cargo fmt
+        run: cargo fmt --all -- --check
+      - name: cargo build
+        run: cargo build --all-targets --locked
+      - name: cargo clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Smoke test (open a window under Xvfb)
+        if: runner.os == 'Linux'
+        env:
+          SMOKE_TEST_AUTOCLOSE: "1"
+        run: timeout 60 xvfb-run -a cargo run --locked

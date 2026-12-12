@@ -1,0 +1,20 @@
+# Rust build output
+/target/
+
+# Backup files from rustfmt
+**/*.rs.bk
+
+# Debug/profiling artifacts
+*.pdb
+perf.data*
+flamegraph.svg
+
+# Editor / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Local env
+.env
