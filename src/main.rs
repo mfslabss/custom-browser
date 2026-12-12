@@ -115,7 +115,11 @@ impl Gfx {
         if let Some(image) = browser.and_then(Browser::take_frame) {
             let size = [image.width() as usize, image.height() as usize];
             let pixels = image.as_raw();
-            report.new_page_content = pixels.chunks_exact(4).any(|p| p != &pixels[..4]);
+            report.new_page_content = pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[..] != pixels[..4]);
             // Servo's framebuffer holds premultiplied alpha.
             let color_image = egui::ColorImage::from_rgba_premultiplied(size, pixels);
             match &mut self.page_texture {
