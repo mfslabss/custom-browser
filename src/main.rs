@@ -29,9 +29,9 @@ use servo::{
 use url::Url;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
-use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{Window, WindowId};
 
 /// Page shown when no URL is given. A data: URL needs no network, so CI can check it.
@@ -399,6 +399,9 @@ struct App {
     /// release keep going to the page, so dragging to select text works past its edge.
     page_drag: bool,
     window_focused: bool,
+    /// An input method (for example for Japanese) is in the middle of composing text, so
+    /// Enter confirms that text instead of loading the address.
+    ime_composing: bool,
     auto_close: bool,
     page_drawn: bool,
     /// Set when window or GPU setup fails, so the process exits non-zero.
@@ -549,6 +552,15 @@ fn close_tab(browser: &mut Browser, chrome: &mut ChromeState, index: usize) {
     browser.close(index);
 }
 
+/// The Enter key (main or keypad), whatever the input method made of it.
+fn is_enter(key: &KeyEvent) -> bool {
+    matches!(key.logical_key, Key::Named(NamedKey::Enter))
+        || matches!(
+            key.physical_key,
+            PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter)
+        )
+}
+
 /// Browser keyboard shortcuts. These work wherever the keyboard is (page or address bar).
 fn shortcut(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
     if event.state != ElementState::Pressed {
@@ -668,6 +680,19 @@ impl ApplicationHandler<AppEvent> for App {
                 }
                 return;
             }
+            // Enter in the address bar is spotted here as well as by egui. On Windows,
+            // when an input method is switched on for the field, Windows hands Enter to
+            // the input method and egui never sees it. The physical key is still Enter.
+            if key.state == ElementState::Pressed && !self.ime_composing && is_enter(key) {
+                self.chrome.submit_address = true;
+                gfx.window.request_redraw();
+            }
+        }
+        if let WindowEvent::Ime(ime) = &event {
+            self.ime_composing = match ime {
+                Ime::Preedit(text, _) => !text.is_empty(),
+                Ime::Enabled | Ime::Commit(_) | Ime::Disabled => false,
+            };
         }
 
         let response = gfx.egui_state.on_window_event(&gfx.window, &event);
@@ -789,6 +814,7 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
         pointer_in_page: false,
         page_drag: false,
         window_focused: true,
+        ime_composing: false,
         auto_close: std::env::var_os("SMOKE_TEST_AUTOCLOSE").is_some(),
         page_drawn: false,
         failed: false,

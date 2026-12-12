@@ -41,6 +41,8 @@ pub struct ChromeState {
     pub drafts: HashMap<WebViewId, String>,
     /// Put the cursor in the address bar (and select its text) on the next frame.
     pub focus_address: bool,
+    /// Enter was pressed in the address bar (seen in the raw key events, see `main.rs`).
+    pub submit_address: bool,
 }
 
 pub fn address_bar_id() -> egui::Id {
@@ -260,13 +262,19 @@ fn address_bar(
             if response.changed() {
                 state.drafts.insert(tab, text.clone());
             }
-            if response.lost_focus() {
-                let (enter, escape) = ui.input(|i| {
-                    (
-                        i.key_pressed(egui::Key::Enter),
-                        i.key_pressed(egui::Key::Escape),
-                    )
-                });
+            let submit = std::mem::take(&mut state.submit_address);
+            let (enter, escape) = ui.input(|i| {
+                (
+                    i.key_pressed(egui::Key::Enter),
+                    i.key_pressed(egui::Key::Escape),
+                )
+            });
+            if submit && (response.has_focus() || response.lost_focus()) {
+                actions.push(Action::Navigate(text.clone()));
+                state.drafts.remove(&tab);
+                // Hand the keyboard back to the page.
+                ui.memory_mut(|m| m.surrender_focus(id));
+            } else if response.lost_focus() {
                 if enter {
                     actions.push(Action::Navigate(text.clone()));
                     state.drafts.remove(&tab);
