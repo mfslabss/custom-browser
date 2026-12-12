@@ -56,8 +56,22 @@ pub struct Colors {
     pub widget_background_active: Color,
     pub widget_border: Color,
     pub widget_border_hover: Color,
-    /// Text fields (such as a future address bar).
+    /// Text fields, such as the address bar.
     pub input_background: Color,
+    /// Address bar outline at rest, and while you are typing in it.
+    pub address_bar_border: Color,
+    pub address_bar_border_focus: Color,
+    /// The strip that holds the tabs, above the toolbar.
+    pub tab_strip_background: Color,
+    /// A tab that is not selected, under the pointer, and the selected tab.
+    pub tab_background: Color,
+    pub tab_background_hover: Color,
+    pub tab_background_active: Color,
+    /// Tab titles for other tabs, and for the selected tab.
+    pub tab_text: Color,
+    pub tab_text_active: Color,
+    /// Spinner shown while a page loads.
+    pub loading_indicator: Color,
 }
 
 impl Default for Colors {
@@ -81,6 +95,15 @@ impl Default for Colors {
             widget_border: Color::rgba(0, 0, 0, 0),
             widget_border_hover: Color::rgb(0x5a, 0x5a, 0x6a),
             input_background: Color::rgb(0x12, 0x12, 0x16),
+            address_bar_border: Color::rgb(0x34, 0x34, 0x3f),
+            address_bar_border_focus: Color::rgb(0x7c, 0x9c, 0xff),
+            tab_strip_background: Color::rgb(0x16, 0x16, 0x1b),
+            tab_background: Color::rgba(0, 0, 0, 0),
+            tab_background_hover: Color::rgb(0x2c, 0x2c, 0x35),
+            tab_background_active: Color::rgb(0x20, 0x20, 0x27),
+            tab_text: Color::rgb(0x8b, 0x8b, 0x99),
+            tab_text_active: Color::rgb(0xff, 0xff, 0xff),
+            loading_indicator: Color::rgb(0x7c, 0x9c, 0xff),
         }
     }
 }
@@ -97,15 +120,29 @@ pub struct Sizes {
     pub widget_min_height: f32,
     /// Size of checkboxes, radio buttons and similar icons.
     pub icon: f32,
+    /// Height of the strip that holds the tabs.
+    pub tab_strip_height: f32,
+    /// Widest and narrowest a tab gets; tabs shrink towards the minimum as you open more.
+    pub tab_max_width: f32,
+    pub tab_min_width: f32,
+    /// Width and height of the back, forward, reload, new-tab and close-tab buttons.
+    pub nav_button: f32,
+    /// Height of the address bar.
+    pub address_bar_height: f32,
 }
 
 impl Default for Sizes {
     fn default() -> Self {
         Self {
-            toolbar_height: 36.0,
+            toolbar_height: 40.0,
             border_width: 1.0,
             widget_min_height: 22.0,
             icon: 14.0,
+            tab_strip_height: 34.0,
+            tab_max_width: 220.0,
+            tab_min_width: 80.0,
+            nav_button: 28.0,
+            address_bar_height: 28.0,
         }
     }
 }
@@ -128,6 +165,12 @@ pub struct Spacings {
     /// Inner margin of floating windows.
     pub window_padding: f32,
     pub indent: f32,
+    /// Gap between neighbouring tabs.
+    pub tab_gap: f32,
+    /// Space between a tab's edge and its title.
+    pub tab_padding_x: f32,
+    /// Space between the address bar's edge and the text in it.
+    pub address_bar_padding_x: f32,
 }
 
 impl Default for Spacings {
@@ -142,6 +185,9 @@ impl Default for Spacings {
             menu_padding: 6.0,
             window_padding: 8.0,
             indent: 18.0,
+            tab_gap: 4.0,
+            tab_padding_x: 10.0,
+            address_bar_padding_x: 10.0,
         }
     }
 }
@@ -154,6 +200,8 @@ pub struct Roundings {
     pub widget: f32,
     pub menu: f32,
     pub window: f32,
+    pub tab: f32,
+    pub address_bar: f32,
 }
 
 impl Default for Roundings {
@@ -163,6 +211,8 @@ impl Default for Roundings {
             widget: 6.0,
             menu: 6.0,
             window: 8.0,
+            tab: 8.0,
+            address_bar: 14.0,
         }
     }
 }
@@ -176,6 +226,8 @@ pub struct Fonts {
     pub button: f32,
     pub heading: f32,
     pub monospace: f32,
+    /// Symbols on the back, forward and reload buttons.
+    pub icon: f32,
 }
 
 impl Default for Fonts {
@@ -186,6 +238,7 @@ impl Default for Fonts {
             button: 14.0,
             heading: 18.0,
             monospace: 13.0,
+            icon: 18.0,
         }
     }
 }
@@ -200,7 +253,7 @@ impl Tokens {
 
     /// Every number token with its name and allowed range (`min..=max`), for range checks
     /// now and for a visual editor later.
-    pub fn numbers(&self) -> [NumberToken; 22] {
+    pub fn numbers(&self) -> [NumberToken; 33] {
         let (s, p, r, f) = (&self.size, &self.spacing, &self.rounding, &self.font);
         let n = |name, value, min, max| NumberToken {
             name,
@@ -213,6 +266,11 @@ impl Tokens {
             n("size.border_width", s.border_width, 0.0, 20.0),
             n("size.widget_min_height", s.widget_min_height, 0.0, 200.0),
             n("size.icon", s.icon, 0.0, 100.0),
+            n("size.tab_strip_height", s.tab_strip_height, 0.0, 400.0),
+            n("size.tab_max_width", s.tab_max_width, 20.0, 2000.0),
+            n("size.tab_min_width", s.tab_min_width, 20.0, 2000.0),
+            n("size.nav_button", s.nav_button, 8.0, 200.0),
+            n("size.address_bar_height", s.address_bar_height, 8.0, 200.0),
             n("spacing.item_x", p.item_x, 0.0, 100.0),
             n("spacing.item_y", p.item_y, 0.0, 100.0),
             // Margins and radii end up in egui types that hold whole numbers up to 127 / 255.
@@ -223,16 +281,27 @@ impl Tokens {
             n("spacing.menu_padding", p.menu_padding, 0.0, 127.0),
             n("spacing.window_padding", p.window_padding, 0.0, 127.0),
             n("spacing.indent", p.indent, 0.0, 200.0),
+            n("spacing.tab_gap", p.tab_gap, 0.0, 100.0),
+            n("spacing.tab_padding_x", p.tab_padding_x, 0.0, 100.0),
+            n(
+                "spacing.address_bar_padding_x",
+                p.address_bar_padding_x,
+                0.0,
+                127.0,
+            ),
             n("rounding.toolbar", r.toolbar, 0.0, 255.0),
             n("rounding.widget", r.widget, 0.0, 255.0),
             n("rounding.menu", r.menu, 0.0, 255.0),
             n("rounding.window", r.window, 0.0, 255.0),
+            n("rounding.tab", r.tab, 0.0, 255.0),
+            n("rounding.address_bar", r.address_bar, 0.0, 255.0),
             // Text smaller than 4 points is unreadable.
             n("font.body", f.body, 4.0, 200.0),
             n("font.small", f.small, 4.0, 200.0),
             n("font.button", f.button, 4.0, 200.0),
             n("font.heading", f.heading, 4.0, 200.0),
             n("font.monospace", f.monospace, 4.0, 200.0),
+            n("font.icon", f.icon, 4.0, 200.0),
         ]
     }
 
@@ -245,8 +314,83 @@ impl Tokens {
                 ));
             }
         }
+        if self.size.tab_min_width > self.size.tab_max_width {
+            return Err(format!(
+                "size.tab_min_width ({}) must not be bigger than size.tab_max_width ({})",
+                self.size.tab_min_width, self.size.tab_max_width
+            ));
+        }
         Ok(())
     }
+}
+
+/// The value of one token, as read or written by name (see [`Tokens::get`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TokenValue {
+    Color(Color),
+    Number(f32),
+}
+
+impl Tokens {
+    /// Every token name, such as `"color.accent"` or `"size.toolbar_height"`, in file order.
+    pub fn names() -> Vec<String> {
+        let mut names = Vec::new();
+        if let Ok(serde_json::Value::Object(sections)) = serde_json::to_value(Self::default()) {
+            for (section, value) in sections {
+                if let serde_json::Value::Object(tokens) = value {
+                    names.extend(tokens.keys().map(|token| format!("{section}.{token}")));
+                }
+            }
+        }
+        names
+    }
+
+    /// Read one token by name, such as `"color.accent"`.
+    pub fn get(&self, name: &str) -> Option<TokenValue> {
+        let value = serde_json::to_value(self).ok()?;
+        let value = value.pointer(&pointer(name)?)?;
+        match value {
+            serde_json::Value::String(text) => Color::parse(text).ok().map(TokenValue::Color),
+            serde_json::Value::Number(n) => n.as_f64().map(|n| TokenValue::Number(n as f32)),
+            _ => None,
+        }
+    }
+
+    /// Change one token by name. The new set of tokens is checked like a file would be;
+    /// if it is not valid, nothing changes and the error says why.
+    pub fn set(&mut self, name: &str, value: TokenValue) -> Result<(), String> {
+        let mut json = serde_json::to_value(&*self).map_err(|e| e.to_string())?;
+        let slot = pointer(name)
+            .and_then(|p| json.pointer_mut(&p))
+            .ok_or_else(|| format!("there is no token called {name}"))?;
+        *slot = match value {
+            TokenValue::Color(color) => serde_json::Value::String(color.to_string()),
+            TokenValue::Number(n) => serde_json::json!(n),
+        };
+        let tokens: Self = serde_json::from_value(json).map_err(|e| e.to_string())?;
+        tokens.validate()?;
+        *self = tokens;
+        Ok(())
+    }
+
+    /// The allowed range of a number token.
+    pub fn range(&self, name: &str) -> Option<std::ops::RangeInclusive<f32>> {
+        self.numbers()
+            .into_iter()
+            .find(|t| t.name == name)
+            .map(|t| t.min..=t.max)
+    }
+
+    /// The tokens as the text of a tokens file.
+    pub fn to_file_text(&self) -> String {
+        serde_json::to_string_pretty(self).expect("tokens always serialise") + "\n"
+    }
+}
+
+/// `"color.accent"` -> `"/color/accent"`, for looking a token up in JSON.
+fn pointer(name: &str) -> Option<String> {
+    let (section, token) = name.split_once('.')?;
+    Some(format!("/{section}/{token}"))
 }
 
 /// One number token, as listed by [`Tokens::numbers`].
