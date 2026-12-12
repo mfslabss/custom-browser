@@ -33,6 +33,8 @@ jobs:
         run: cargo build --all-targets --locked
       - name: cargo clippy
         run: cargo clippy --all-targets --locked -- -D warnings
+      - name: cargo test
+        run: cargo test --locked
       - name: Smoke test (load the built-in page in Servo and draw it inside the egui window under Xvfb)
         if: runner.os == 'Linux'
         env:

@@ -2,14 +2,18 @@
 //!
 //! Usage: `custom-browser [URL or file path]`. With no argument a small built-in page loads.
 //!
+//! The look of the chrome comes from design tokens in `theme/tokens.json` (see [`theme`]),
+//! reloaded live when the file changes.
+//!
 //! Set `SMOKE_TEST_AUTOCLOSE=1` to close the window automatically once the page has loaded
 //! and a Servo frame with visible content has been drawn (used by headless CI).
 
 mod browser;
+mod theme;
 
 use std::sync::Arc;
 
-use browser::{Browser, WakeServo};
+use browser::Browser;
 use servo::{DevicePoint, WheelMode};
 use url::Url;
 use winit::application::ApplicationHandler;
@@ -25,6 +29,21 @@ h1{color:%231e1b4b}</style></head><body><h1>Hello from Servo</h1>\
 <p>This page is laid out and painted by Servo, then shown inside the egui window.</p>\
 <ul><li>HTML and CSS by Servo</li><li>Chrome by egui</li><li>Window by winit</li></ul></body></html>";
 
+/// Events sent to the winit loop from other threads.
+#[derive(Debug)]
+enum AppEvent {
+    /// Servo has work to do on the main thread.
+    WakeServo,
+    /// The tokens file changed on disk.
+    TokensReloaded(theme::watch::Reload),
+}
+
+/// The tokens in use, and a problem with the tokens file to show in the toolbar, if any.
+struct ThemeState {
+    tokens: theme::Tokens,
+    error: Option<String>,
+}
+
 /// GPU state tied to one window.
 struct Gfx {
     window: Arc<Window>,
@@ -38,6 +57,7 @@ struct Gfx {
     page_texture: Option<egui::TextureHandle>,
     /// Where the page is drawn, in physical pixels (for mapping mouse input).
     page_origin: PhysicalPosition<f64>,
+    clear_color: wgpu::Color,
 }
 
 /// What happened during one call to [`Gfx::render`].
@@ -49,7 +69,7 @@ struct FrameReport {
 }
 
 impl Gfx {
-    fn new(window: Arc<Window>) -> Result<Self, String> {
+    fn new(window: Arc<Window>, tokens: &theme::Tokens) -> Result<Self, String> {
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let surface = instance
@@ -71,7 +91,9 @@ impl Gfx {
             .ok_or("surface is not supported by the adapter")?;
         surface.configure(&device, &config);
 
+        let clear_color = theme::egui_style::clear_color(tokens, config.format.is_srgb());
         let egui_ctx = egui::Context::default();
+        theme::egui_style::apply(&egui_ctx, tokens);
         let egui_state = egui_winit::State::new(
             egui_ctx,
             egui::ViewportId::ROOT,
@@ -96,7 +118,15 @@ impl Gfx {
             egui_renderer,
             page_texture: None,
             page_origin: PhysicalPosition::new(0.0, 0.0),
+            clear_color,
         })
+    }
+
+    /// Switch to new tokens; the next frame is drawn with them.
+    fn apply_tokens(&mut self, tokens: &theme::Tokens) {
+        theme::egui_style::apply(self.egui_state.egui_ctx(), tokens);
+        self.clear_color = theme::egui_style::clear_color(tokens, self.config.format.is_srgb());
+        self.window.request_redraw();
     }
 
     fn resize(&mut self, width: u32, height: u32) {
@@ -108,7 +138,7 @@ impl Gfx {
     }
 
     /// Draw one frame: egui chrome around the latest Servo frame.
-    fn render(&mut self, browser: Option<&Browser>) -> FrameReport {
+    fn render(&mut self, browser: Option<&Browser>, theme: &ThemeState) -> FrameReport {
         let mut report = FrameReport::default();
         let ctx = self.egui_state.egui_ctx().clone();
 
@@ -152,19 +182,39 @@ impl Gfx {
         let mut page_rect = egui::Rect::NOTHING;
         let page_texture = self.page_texture.clone();
         let output = ctx.run_ui(raw_input, |ui| {
-            egui::Panel::top("toolbar").show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.strong("custom-browser");
-                    ui.separator();
-                    let title = browser.and_then(Browser::title).unwrap_or_default();
-                    let url = browser
-                        .and_then(Browser::url)
-                        .map(|u| shorten(u.as_str()))
-                        .unwrap_or_default();
-                    ui.label(title);
-                    ui.weak(url);
+            let tokens = &theme.tokens;
+            egui::Panel::top("toolbar")
+                .frame(theme::egui_style::toolbar_frame(tokens))
+                .exact_size(tokens.size.toolbar_height)
+                .resizable(false)
+                .show(ui, |ui| {
+                    ui.horizontal_centered(|ui| {
+                        ui.strong("custom-browser");
+                        ui.separator();
+                        let title = browser.and_then(Browser::title).unwrap_or_default();
+                        let url = browser
+                            .and_then(Browser::url)
+                            .map(|u| shorten(u.as_str()))
+                            .unwrap_or_default();
+                        ui.label(title);
+                        ui.weak(url);
+                    });
                 });
-            });
+            if let Some(error) = &theme.error {
+                // Say what is wrong with the tokens file until it is fixed.
+                egui::Panel::top("theme-error")
+                    .frame(theme::egui_style::banner_frame(tokens))
+                    .resizable(false)
+                    .show(ui, |ui| {
+                        let color = ui.visuals().error_fg_color;
+                        ui.colored_label(
+                            color,
+                            format!(
+                                "Problem in the theme file, so the previous look stays: {error}"
+                            ),
+                        );
+                    });
+            }
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {
@@ -231,12 +281,7 @@ impl Gfx {
                         depth_slice: None,
                         resolve_target: None,
                         ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color {
-                                r: 0.1,
-                                g: 0.1,
-                                b: 0.12,
-                                a: 1.0,
-                            }),
+                            load: wgpu::LoadOp::Clear(self.clear_color),
                             store: wgpu::StoreOp::Store,
                         },
                     })],
@@ -258,8 +303,8 @@ impl Gfx {
     }
 
     /// Initial size of the page area, before egui has laid anything out.
-    fn initial_page_size(&self) -> PhysicalSize<u32> {
-        let toolbar = (32.0 * self.window.scale_factor()) as u32;
+    fn initial_page_size(&self, tokens: &theme::Tokens) -> PhysicalSize<u32> {
+        let toolbar = (tokens.size.toolbar_height as f64 * self.window.scale_factor()) as u32;
         PhysicalSize::new(
             self.config.width,
             self.config.height.saturating_sub(toolbar).max(1),
@@ -291,8 +336,9 @@ fn start_url() -> Result<Url, String> {
 }
 
 struct App {
-    proxy: EventLoopProxy<WakeServo>,
+    proxy: EventLoopProxy<AppEvent>,
     url: Url,
+    theme: ThemeState,
     gfx: Option<Gfx>,
     browser: Option<Browser>,
     cursor: PhysicalPosition<f64>,
@@ -310,7 +356,7 @@ impl App {
     }
 }
 
-impl ApplicationHandler<WakeServo> for App {
+impl ApplicationHandler<AppEvent> for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.gfx.is_some() {
             return;
@@ -323,15 +369,18 @@ impl ApplicationHandler<WakeServo> for App {
             Err(err) => return self.fail(event_loop, format!("failed to create window: {err}")),
         };
         println!("window opened: size={:?}", window.inner_size());
-        let gfx = match Gfx::new(window.clone()) {
+        let gfx = match Gfx::new(window.clone(), &self.theme.tokens) {
             Ok(gfx) => gfx,
             Err(err) => return self.fail(event_loop, format!("failed to set up GPU: {err}")),
         };
+        let proxy = self.proxy.clone();
+        // Sending fails only when the event loop has already exited.
+        let wake = move || drop(proxy.send_event(AppEvent::WakeServo));
         match Browser::new(
             window.clone(),
-            self.proxy.clone(),
+            wake,
             self.url.clone(),
-            gfx.initial_page_size(),
+            gfx.initial_page_size(&self.theme.tokens),
         ) {
             Ok(browser) => self.browser = Some(browser),
             Err(err) => return self.fail(event_loop, format!("failed to start Servo: {err}")),
@@ -341,9 +390,30 @@ impl ApplicationHandler<WakeServo> for App {
         self.gfx = Some(gfx);
     }
 
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: WakeServo) {
-        if let Some(browser) = &self.browser {
-            browser.spin();
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: AppEvent) {
+        match event {
+            AppEvent::WakeServo => {
+                if let Some(browser) = &self.browser {
+                    browser.spin();
+                }
+            }
+            AppEvent::TokensReloaded(Ok(tokens)) => {
+                println!("theme: reloaded");
+                if let Some(gfx) = self.gfx.as_mut() {
+                    gfx.apply_tokens(&tokens);
+                }
+                self.theme = ThemeState {
+                    tokens,
+                    error: None,
+                };
+            }
+            AppEvent::TokensReloaded(Err(err)) => {
+                eprintln!("theme: {err}");
+                self.theme.error = Some(err);
+                if let Some(gfx) = &self.gfx {
+                    gfx.window.request_redraw();
+                }
+            }
         }
     }
 
@@ -384,7 +454,7 @@ impl ApplicationHandler<WakeServo> for App {
                 browser.scroll(dx, dy, mode, at);
             }
             WindowEvent::RedrawRequested => {
-                let report = gfx.render(self.browser.as_ref());
+                let report = gfx.render(self.browser.as_ref(), &self.theme);
                 if report.presented && report.new_page_content && !self.page_drawn {
                     self.page_drawn = true;
                     println!("first Servo frame drawn in the window");
@@ -412,11 +482,19 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
             return Ok(std::process::ExitCode::FAILURE);
         }
     };
-    let event_loop = EventLoop::<WakeServo>::with_user_event().build()?;
+    let tokens_path = theme::tokens_path();
+    let (tokens, error) = theme::load_startup(&tokens_path);
+
+    let event_loop = EventLoop::<AppEvent>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Wait);
+    let proxy = event_loop.create_proxy();
+    theme::watch::spawn(tokens_path, move |reload| {
+        let _ = proxy.send_event(AppEvent::TokensReloaded(reload));
+    });
     let mut app = App {
         proxy: event_loop.create_proxy(),
         url,
+        theme: ThemeState { tokens, error },
         gfx: None,
         browser: None,
         cursor: PhysicalPosition::new(0.0, 0.0),

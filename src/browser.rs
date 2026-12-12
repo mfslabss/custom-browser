@@ -19,16 +19,12 @@ use servo::{
 };
 use url::Url;
 use winit::dpi::PhysicalSize;
-use winit::event_loop::EventLoopProxy;
 use winit::window::Window;
 
-/// Event sent to the winit loop when Servo has work to do on the main thread.
-#[derive(Debug, Clone, Copy)]
-pub struct WakeServo;
-
-/// Wakes the winit event loop from Servo's background threads.
+/// Wakes the app's event loop from Servo's background threads, so it can call
+/// [`Browser::spin`] on the main thread.
 #[derive(Clone)]
-struct Waker(EventLoopProxy<WakeServo>);
+struct Waker(Arc<dyn Fn() + Send + Sync>);
 
 impl EventLoopWaker for Waker {
     fn clone_box(&self) -> Box<dyn EventLoopWaker> {
@@ -36,8 +32,7 @@ impl EventLoopWaker for Waker {
     }
 
     fn wake(&self) {
-        // Fails only when the event loop has already exited.
-        let _ = self.0.send_event(WakeServo);
+        (self.0)();
     }
 }
 
@@ -84,7 +79,7 @@ pub struct Browser {
 impl Browser {
     pub fn new(
         window: Arc<Window>,
-        proxy: EventLoopProxy<WakeServo>,
+        wake: impl Fn() + Send + Sync + 'static,
         url: Url,
         size: PhysicalSize<u32>,
     ) -> Result<Self, String> {
@@ -98,7 +93,7 @@ impl Browser {
             .map_err(|e| format!("make Servo GL context current: {e:?}"))?;
 
         let servo = ServoBuilder::default()
-            .event_loop_waker(Box::new(Waker(proxy)))
+            .event_loop_waker(Box::new(Waker(Arc::new(wake))))
             .build();
         servo.setup_logging();
 
