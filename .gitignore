@@ -18,3 +18,8 @@ Thumbs.db
 
 # Local env
 .env
+
+# Installed plugin packs (your data, see docs/plugins.md)
+/plugins/
+/theme/*.backup.json
+/settings/*.backup.json

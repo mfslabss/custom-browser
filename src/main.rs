@@ -9,6 +9,7 @@
 //! and a Servo frame with visible content has been drawn (used by headless CI).
 
 mod browser;
+mod plugins;
 mod theme;
 
 use std::sync::Arc;
@@ -474,6 +475,11 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
     // Servo's networking uses rustls; pick its crypto backend once per process.
     // This fails only if a provider is already installed, which is fine.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
+    // `cargo run -- plugin ...` manages plugin packs and exits without opening a window.
+    if let Some(code) = plugins::run_command() {
+        return Ok(code);
+    }
 
     let url = match start_url() {
         Ok(url) => url,
