@@ -40,3 +40,9 @@ jobs:
         env:
           SMOKE_TEST_AUTOCLOSE: "1"
         run: timeout 120 xvfb-run -a cargo run --locked
+      - name: Plugin download check (temporary, removed before merge)
+        if: runner.os == 'Linux'
+        run: |
+          out=$(cargo run --locked -- plugin install https://raw.githubusercontent.com/serde-rs/json/master/Cargo.toml 2>&1 || true)
+          echo "$out"
+          echo "$out" | grep -q "expected value"
