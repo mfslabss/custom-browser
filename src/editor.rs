@@ -34,6 +34,9 @@ pub enum Element {
     AddressBar,
     LoadingIndicator,
     MessageStrip,
+    BookmarkStar,
+    LibraryPanel,
+    ListRow,
 }
 
 impl Element {
@@ -50,6 +53,9 @@ impl Element {
             Self::AddressBar => "Address bar",
             Self::LoadingIndicator => "Loading spinner",
             Self::MessageStrip => "Message strip",
+            Self::BookmarkStar => "Bookmark star",
+            Self::LibraryPanel => "Bookmarks and history panel",
+            Self::ListRow => "Bookmark or history row",
         }
     }
 
@@ -131,6 +137,23 @@ impl Element {
             ],
             Self::LoadingIndicator => &["color.loading_indicator", "size.icon"],
             Self::MessageStrip => &["color.panel_background", "color.error", "font.body"],
+            Self::BookmarkStar => &["color.bookmark_star", "color.text_weak", "size.icon"],
+            Self::LibraryPanel => &[
+                "color.panel_background",
+                "size.library_panel_width",
+                "spacing.menu_padding",
+                "color.text_weak",
+            ],
+            Self::ListRow => &[
+                "color.list_row_hover",
+                "color.text",
+                "color.text_weak",
+                "font.body",
+                "font.small",
+                "spacing.list_row_padding_x",
+                "spacing.list_row_padding_y",
+                "rounding.list_row",
+            ],
         }
     }
 }
