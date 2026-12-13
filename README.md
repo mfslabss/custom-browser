@@ -25,6 +25,20 @@ normal). Later runs start in seconds. To open a page straight away:
   closes it. Ctrl+Tab and Ctrl+Shift+Tab move between tabs. Links that open in a new
   window open in a new tab.
 - **Pages**: click, scroll and type in pages as usual.
+- **Bookmarks**: click the star at the end of the address bar (or press Ctrl+D) to save
+  the page; click it again to remove it. **Bookmarks** in the toolbar (Ctrl+Shift+O) lists
+  them: click one to open it, middle-click or Ctrl+click for a new tab, `×` to delete it.
+- **History**: every web page you open is remembered. **History** in the toolbar (Ctrl+H,
+  Cmd+Y on a Mac) lists them, most recent first, with a **Clear history…** button.
+
+## Where your bookmarks and history are kept
+
+In two small files in the `data` folder, next to where you start the browser:
+`data/bookmarks.json` and `data/history.json`. They are plain text, nothing is sent
+anywhere, and git ignores them. History keeps the latest 5000 pages. To keep them somewhere
+else, set the `CUSTOM_BROWSER_DATA` environment variable to a folder. If a file gets
+damaged, the browser moves it aside to `*.json.broken` and starts a new one, so nothing is
+lost silently.
 
 ## Drawing speed
 
