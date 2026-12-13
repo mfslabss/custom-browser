@@ -459,8 +459,12 @@ The catalog is set in settings/plugins.json (now: {catalog}).";
 /// browser as usual.
 pub fn run_command() -> Option<ExitCode> {
     let mut args = std::env::args().skip(1);
-    if args.next().as_deref() != Some("plugin") {
-        return None;
+    match args.next().as_deref() {
+        Some("plugin") => {}
+        Some("backdrop") if args.next().as_deref() == Some("check") => {
+            return Some(crate::backdrop::check_command());
+        }
+        _ => return None,
     }
     let command = args.next().unwrap_or_default();
     let arg = args.next();

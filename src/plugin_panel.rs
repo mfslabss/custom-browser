@@ -384,7 +384,16 @@ fn run(job: Job, paths: &Paths) -> Done {
         Job::Use(id) => Some(
             plugins::use_pack(&id, dir, &paths.theme, &paths.search).map(|path| {
                 search_changed = path == paths.search;
-                format!("{id} is on.")
+                // A background pack can switch on but still find no picture: say why here.
+                let problem =
+                    crate::backdrop::Settings::load(&plugins::backdrop_path(&paths.search))
+                        .ok()
+                        .filter(|s| s.source != crate::backdrop::Source::None)
+                        .and_then(|s| crate::backdrop::find(&s).err());
+                match problem {
+                    Some(why) => format!("{id} is on, but no picture was found. {why}"),
+                    None => format!("{id} is on."),
+                }
             }),
         ),
         Job::Remove(id) => Some(plugins::remove(&id, dir).map(|()| format!("Removed {id}."))),
