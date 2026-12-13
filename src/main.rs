@@ -37,6 +37,7 @@ mod search;
 mod store;
 mod theme;
 mod usage_window;
+mod zoom;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -897,6 +898,10 @@ impl App {
                 }
             }
             Action::Reload => browser.active().reload(),
+            Action::Zoom(step) => {
+                let webview = browser.active();
+                webview.set_page_zoom(step.apply(webview.page_zoom()));
+            }
             Action::Navigate(text) => {
                 if let Some(url) = address::parse(&text, self.search.as_ref()) {
                     println!("loading {}", shorten(url.as_str()));
@@ -1145,6 +1150,11 @@ fn shortcut(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
             // Cmd+H hides the app on a Mac, so history is Cmd+Y there, as in Safari.
             "h" if !mac && !mods.shift_key() => Some(Action::ShowLibrary(Section::History)),
             "y" if mac && !mods.shift_key() => Some(Action::ShowLibrary(Section::History)),
+            // Page zoom, as in other browsers: Ctrl/Cmd with +, - and 0. "=" is the
+            // unshifted + key on most keyboards.
+            "+" | "=" => Some(Action::Zoom(zoom::ZoomStep::In)),
+            "-" => Some(Action::Zoom(zoom::ZoomStep::Out)),
+            "0" => Some(Action::Zoom(zoom::ZoomStep::Reset)),
             "[" if mac => Some(Action::Back),
             "]" if mac => Some(Action::Forward),
             _ => None,

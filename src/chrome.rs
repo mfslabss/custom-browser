@@ -23,6 +23,8 @@ pub enum Action {
     Back,
     Forward,
     Reload,
+    /// Make the page in the selected tab bigger or smaller (Ctrl with +, - or 0).
+    Zoom(crate::zoom::ZoomStep),
     /// Load what was typed in the address bar.
     Navigate(String),
     NewTab,
