@@ -8,10 +8,14 @@
 //!
 //! ```text
 //! cargo run -- plugin list
-//! cargo run -- plugin install <file or https:// address>
+//! cargo run -- plugin search [words]
+//! cargo run -- plugin install <id, file or https:// address>
+//! cargo run -- plugin update
 //! cargo run -- plugin use <id>
 //! cargo run -- plugin remove <id>
 //! ```
+//!
+//! Installing by id goes through the catalog, see [`crate::catalog`].
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -86,14 +90,7 @@ impl Pack {
     }
 
     fn validate(&self) -> Result<(), String> {
-        let id_ok = !self.id.is_empty()
-            && self.id.len() <= 64
-            && self
-                .id
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            && !self.id.starts_with('-');
-        if !id_ok {
+        if !valid_id(&self.id) {
             return Err(format!(
                 "\"{}\" is not a valid id; use lowercase letters, digits and -",
                 self.id
@@ -146,6 +143,58 @@ impl Pack {
                 (search_path.to_owned(), text + "\n")
             }
         })
+    }
+}
+
+/// Whether `id` is a valid pack id: lowercase letters, digits and `-`, so it is always a
+/// plain file name.
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !id.starts_with('-')
+}
+
+/// Which installed packs are turned on, kept in `plugins/active.json` so the Plugins panel
+/// can show them and `plugin update` can turn a new version on again.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Active {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search: Option<String>,
+}
+
+impl Active {
+    fn path(dir: &Path) -> PathBuf {
+        dir.join("active.json")
+    }
+
+    /// What is turned on; nothing if the file is missing or broken.
+    pub fn load(dir: &Path) -> Self {
+        std::fs::read(Self::path(dir))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    fn save(&self, dir: &Path) -> Result<(), String> {
+        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())? + "\n";
+        write_file(&Self::path(dir), text.as_bytes())
+    }
+
+    pub fn is_active(&self, id: &str) -> bool {
+        self.theme.as_deref() == Some(id) || self.search.as_deref() == Some(id)
+    }
+
+    fn slot(&mut self, kind: Kind) -> &mut Option<String> {
+        match kind {
+            Kind::Theme => &mut self.theme,
+            Kind::Search => &mut self.search,
+        }
     }
 }
 
@@ -207,12 +256,26 @@ pub fn use_pack(
             .map_err(|e| format!("cannot back up {}: {e}", target.display()))?;
     }
     write_file(&target, text.as_bytes())?;
+    let mut active = Active::load(dir);
+    *active.slot(pack.kind) = Some(pack.id);
+    active.save(dir)?;
     Ok(target)
 }
 
+/// Delete an installed pack. The look or engine it set stays until another is chosen.
 pub fn remove(id: &str, dir: &Path) -> Result<(), String> {
     let path = installed_path(id, dir)?;
-    std::fs::remove_file(&path).map_err(|e| format!("cannot remove {}: {e}", path.display()))
+    std::fs::remove_file(&path).map_err(|e| format!("cannot remove {}: {e}", path.display()))?;
+    let mut active = Active::load(dir);
+    if active.is_active(id) {
+        for kind in [Kind::Theme, Kind::Search] {
+            if active.slot(kind).as_deref() == Some(id) {
+                *active.slot(kind) = None;
+            }
+        }
+        active.save(dir)?;
+    }
+    Ok(())
 }
 
 /// Write through a temporary file, so the theme's live reload never sees half a file.
@@ -232,7 +295,7 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 /// Read a pack from a file, or download it from an `https://` address.
-fn fetch(source: &str) -> Result<Vec<u8>, String> {
+pub fn fetch(source: &str) -> Result<Vec<u8>, String> {
     if source.starts_with("https://") || source.starts_with("http://") {
         let url = Url::parse(source).map_err(|e| format!("\"{source}\" is not an address: {e}"))?;
         return download(url);
@@ -308,9 +371,14 @@ const USAGE: &str = "\
 Plugin packs (themes and search engines). See docs/plugins.md.
 
   plugin list                      show installed packs
+  plugin search [words]            show the packs in the catalog
+  plugin install <id>              install a pack from the catalog
   plugin install <file or https>   check a .plugin.json and install it
+  plugin update                    install newer versions from the catalog
   plugin use <id>                  make a pack active (theme or search engine)
-  plugin remove <id>               delete an installed pack";
+  plugin remove <id>               delete an installed pack
+
+The catalog is set in settings/plugins.json (now: {catalog}).";
 
 /// Run `plugin ...` if that is what the command line asks for; `None` means start the
 /// browser as usual.
@@ -342,6 +410,12 @@ pub fn run_command() -> Option<ExitCode> {
             }
             Ok(())
         }
+        ("search", words) => search_command(words.unwrap_or(""), &dir),
+        ("update", None) => update_command(&dir),
+        // A bare id that is not a file here means "from the catalog".
+        ("install", Some(id)) if valid_id(id) && !Path::new(id).exists() => {
+            install_from_catalog(id, &dir)
+        }
         ("install", Some(source)) => {
             fetch(source)
                 .and_then(|bytes| install(&bytes, &dir))
@@ -370,7 +444,10 @@ pub fn run_command() -> Option<ExitCode> {
         }),
         ("remove", Some(id)) => remove(id, &dir).map(|()| println!("Removed {id}.")),
         _ => {
-            println!("{USAGE}");
+            println!(
+                "{}",
+                USAGE.replace("{catalog}", &crate::catalog::catalog_source())
+            );
             return Some(ExitCode::from(2));
         }
     };
@@ -383,7 +460,80 @@ pub fn run_command() -> Option<ExitCode> {
     })
 }
 
-fn kind_name(kind: Kind) -> &'static str {
+pub fn install_from_catalog(id: &str, dir: &Path) -> Result<(), String> {
+    let source = crate::catalog::catalog_source();
+    let catalog = crate::catalog::load(&source)?;
+    let Some(entry) = catalog.find(id) else {
+        if let Some(planned) = catalog.planned.iter().find(|p| p.id == id) {
+            return Err(format!("{} is planned but not built yet", planned.name));
+        }
+        return Err(format!(
+            "\"{id}\" is not in the catalog ({source}); see `plugin search`"
+        ));
+    };
+    let pack = crate::catalog::install_entry(entry, &source, dir)?;
+    println!(
+        "Installed {} {} ({} pack, fingerprint checked). Run `plugin use {}` to turn it on.",
+        pack.name,
+        pack.version,
+        kind_name(pack.kind),
+        pack.id
+    );
+    Ok(())
+}
+
+fn search_command(words: &str, dir: &Path) -> Result<(), String> {
+    let source = crate::catalog::catalog_source();
+    let catalog = crate::catalog::load(&source)?;
+    let installed: Vec<Pack> = list(dir).into_iter().flatten().collect();
+    let words = words.to_lowercase();
+    let matches = |text: &str| text.to_lowercase().contains(&words);
+    println!("Catalog: {source}");
+    for e in &catalog.packs {
+        if matches(&e.id) || matches(&e.name) || matches(&e.description) {
+            let mark = match installed.iter().find(|p| p.id == e.id) {
+                Some(p) if crate::catalog::newer(&e.version, &p.version) => "update",
+                Some(_) => "installed",
+                None => "",
+            };
+            println!(
+                "{:<20} {:<7} {:<8} {:<10} {}",
+                e.id,
+                kind_name(e.kind),
+                e.version,
+                mark,
+                e.name
+            );
+        }
+    }
+    for p in &catalog.planned {
+        if matches(&p.id) || matches(&p.name) || matches(&p.description) {
+            println!("{:<20} planned  {}", p.id, p.name);
+        }
+    }
+    Ok(())
+}
+
+fn update_command(dir: &Path) -> Result<(), String> {
+    let source = crate::catalog::catalog_source();
+    let catalog = crate::catalog::load(&source)?;
+    let done = crate::catalog::update_all(
+        &catalog,
+        &source,
+        dir,
+        &crate::theme::tokens_path(),
+        &crate::search::settings_path(),
+    )?;
+    if done.is_empty() {
+        println!("Everything is up to date.");
+    }
+    for line in done {
+        println!("Updated {line}");
+    }
+    Ok(())
+}
+
+pub fn kind_name(kind: Kind) -> &'static str {
     match kind {
         Kind::Theme => "theme",
         Kind::Search => "search",
@@ -394,8 +544,8 @@ fn kind_name(kind: Kind) -> &'static str {
 mod tests {
     use super::*;
 
-    const MIDNIGHT: &str = include_str!("../docs/plugin-examples/midnight.plugin.json");
-    const BRAVE: &str = include_str!("../docs/plugin-examples/brave-search.plugin.json");
+    const MIDNIGHT: &str = include_str!("../catalog/packs/midnight.plugin.json");
+    const BRAVE: &str = include_str!("../catalog/packs/brave-search.plugin.json");
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("cb-plugins-{name}-{}", std::process::id()));
