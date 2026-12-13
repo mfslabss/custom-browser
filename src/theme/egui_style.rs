@@ -202,6 +202,13 @@ pub fn banner_frame(t: &Tokens) -> egui::Frame {
         .corner_radius(CornerRadius::ZERO)
 }
 
+/// The bookmarks and history panel at the side of the page.
+pub fn library_panel_frame(t: &Tokens) -> egui::Frame {
+    egui::Frame::new()
+        .fill(t.color.panel_background.into())
+        .inner_margin(Margin::same(margin(t.spacing.menu_padding)))
+}
+
 /// The colour drawn behind everything, ready for a wgpu clear. An sRGB surface expects
 /// linear light; any other surface takes the stored (gamma) values as they are.
 pub fn clear_color(t: &Tokens, srgb_surface: bool) -> wgpu::Color {
@@ -220,7 +227,7 @@ pub fn clear_color(t: &Tokens, srgb_surface: bool) -> wgpu::Color {
 }
 
 // Tokens are validated to fit these ranges, so the conversions cannot overflow.
-fn radius(points: f32) -> CornerRadius {
+pub fn radius(points: f32) -> CornerRadius {
     CornerRadius::same(points.round() as u8)
 }
 

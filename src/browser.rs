@@ -64,6 +64,17 @@ struct Delegate {
     searches: RefCell<Vec<(WebViewId, String)>>,
     /// Web views playing sound or video, which are never put to sleep.
     playing: RefCell<HashSet<WebViewId>>,
+    /// Pages that finished loading or changed their title, for history.
+    page_events: RefCell<Vec<PageEvent>>,
+}
+
+/// Something history needs to know about a page.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PageEvent {
+    /// A page finished loading: its address and title.
+    Loaded(Url, String),
+    /// A page changed its title.
+    Title(Url, String),
 }
 
 impl WebViewDelegate for Delegate {
@@ -72,11 +83,24 @@ impl WebViewDelegate for Delegate {
         self.window.request_redraw();
     }
 
-    fn notify_load_status_changed(&self, _webview: WebView, _status: LoadStatus) {
+    fn notify_load_status_changed(&self, webview: WebView, status: LoadStatus) {
+        if status == LoadStatus::Complete
+            && let Some(url) = webview.url()
+        {
+            let title = webview.page_title().unwrap_or_default();
+            self.page_events
+                .borrow_mut()
+                .push(PageEvent::Loaded(url, title));
+        }
         self.window.request_redraw();
     }
 
-    fn notify_page_title_changed(&self, _webview: WebView, _title: Option<String>) {
+    fn notify_page_title_changed(&self, webview: WebView, title: Option<String>) {
+        if let (Some(url), Some(title)) = (webview.url(), title) {
+            self.page_events
+                .borrow_mut()
+                .push(PageEvent::Title(url, title));
+        }
         self.window.request_redraw();
     }
 
@@ -238,6 +262,7 @@ impl Browser {
             closed: RefCell::new(Vec::new()),
             searches: RefCell::new(Vec::new()),
             playing: RefCell::new(HashSet::new()),
+            page_events: RefCell::new(Vec::new()),
         });
         let mut browser = Self {
             servo,
@@ -282,6 +307,11 @@ impl Browser {
     /// Searches submitted from pages since the last call: which tab, and the words.
     pub fn take_searches(&self) -> Vec<(WebViewId, String)> {
         std::mem::take(&mut *self.delegate.searches.borrow_mut())
+    }
+
+    /// Pages that loaded or changed title since the last call, in order, for history.
+    pub fn take_page_events(&self) -> Vec<PageEvent> {
+        std::mem::take(&mut *self.delegate.page_events.borrow_mut())
     }
 
     /// Open `url` in a new tab after the current one, and switch to it.
