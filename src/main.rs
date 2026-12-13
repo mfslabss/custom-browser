@@ -27,6 +27,7 @@ mod input;
 mod library;
 mod limits;
 mod page_context;
+mod passwords;
 mod plugin_panel;
 mod plugins;
 mod search;
@@ -75,6 +76,8 @@ enum AppEvent {
     TokensReloaded(Box<theme::watch::Reload>),
     /// A job started from the Plugins panel finished.
     PluginJobDone,
+    /// The Passwords panel has news (a vault was unlocked, a page answered).
+    PasswordsWake,
 }
 
 /// The tokens in use, and a problem with the tokens file to show in the toolbar, if any.
@@ -119,6 +122,7 @@ struct PageTexture {
 struct SidePanels<'a> {
     plugins: &'a mut plugin_panel::PluginPanel,
     limits: &'a mut limits::panel::LimitsPanel,
+    passwords: &'a mut passwords::panel::PasswordPanel,
 }
 
 /// What happened during one call to [`Gfx::render`].
@@ -224,6 +228,7 @@ impl Gfx {
         let SidePanels {
             plugins: plugin_panel,
             limits: limits_panel,
+            passwords: password_panel,
         } = panels;
         let mut report = FrameReport::default();
         let ctx = self.egui_state.egui_ctx().clone();
@@ -272,6 +277,7 @@ impl Gfx {
         let mut limits_changed = false;
         chrome_state.editor_toggle = None;
         chrome_state.plugins_open = plugin_panel.open;
+        chrome_state.passwords_open = password_panel.open;
         let output = ctx.run_ui(raw_input, |ui| {
             if editor.open {
                 // The editor keeps egui's own dark look rather than the tokens, so it stays
@@ -308,6 +314,7 @@ impl Gfx {
             }
             let tokens = &theme.tokens;
             plugin_panel.show(ui, tokens);
+            password_panel.show(ui, tokens, browser.map(Browser::active));
             let mut chrome_area = egui::Rect::NOTHING;
             if let Some(browser) = browser {
                 let tabs = egui::Panel::top("tabs")
@@ -615,6 +622,8 @@ struct App {
     tokens_path: std::path::PathBuf,
     editor: Editor,
     plugin_panel: plugin_panel::PluginPanel,
+    /// Saved logins (see [`passwords`]).
+    passwords: passwords::panel::PasswordPanel,
     /// Bookmarks and history.
     library: Library,
     gfx: Option<Gfx>,
@@ -736,6 +745,13 @@ impl App {
 
     /// Carry out something the person asked for in the chrome or with a shortcut.
     fn apply(&mut self, action: Action) {
+        if action == Action::TogglePasswords {
+            self.passwords.toggle();
+            if let Some(gfx) = &self.gfx {
+                gfx.window.request_redraw();
+            }
+            return;
+        }
         if action == Action::TogglePlugins {
             self.plugin_panel.toggle();
             if let Some(gfx) = &self.gfx {
@@ -821,6 +837,7 @@ impl App {
             Action::ToggleEditor
             | Action::ToggleLimits
             | Action::TogglePlugins
+            | Action::TogglePasswords
             | Action::ToggleBookmark
             | Action::ShowLibrary(_)
             | Action::CloseLibrary
@@ -1010,6 +1027,7 @@ fn shortcut(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
             "r" => Some(Action::Reload),
             "e" if mods.shift_key() => Some(Action::ToggleEditor),
             "p" if mods.shift_key() => Some(Action::TogglePlugins),
+            "k" if mods.shift_key() => Some(Action::TogglePasswords),
             "d" if !mods.shift_key() => Some(Action::ToggleBookmark),
             "o" if mods.shift_key() => Some(Action::ShowLibrary(Section::Bookmarks)),
             // Cmd+H hides the app on a Mac, so history is Cmd+Y there, as in Safari.
@@ -1096,6 +1114,10 @@ impl ApplicationHandler<AppEvent> for App {
         if let Some(due) = self.limits_due {
             next = Some(next.map_or(due, |n| n.min(due)));
         }
+        // Lock the passwords and empty the clipboard on time.
+        if let Some(due) = self.passwords.tick(Instant::now()) {
+            next = Some(next.map_or(due, |n| n.min(due)));
+        }
         event_loop.set_control_flow(match next {
             Some(due) => ControlFlow::WaitUntil(due),
             None => ControlFlow::Wait,
@@ -1125,6 +1147,12 @@ impl ApplicationHandler<AppEvent> for App {
                     }
                 }
                 self.record_history();
+            }
+            AppEvent::PasswordsWake => {
+                self.passwords.poll();
+                if let Some(gfx) = &self.gfx {
+                    gfx.window.request_redraw();
+                }
             }
             AppEvent::PluginJobDone => {
                 if self.plugin_panel.poll() {
@@ -1219,6 +1247,7 @@ impl ApplicationHandler<AppEvent> for App {
                     self.limits_panel.save();
                 }
                 self.library.save(None);
+                self.passwords.shutdown();
                 println!("close requested, exiting");
                 event_loop.exit();
             }
@@ -1291,6 +1320,7 @@ impl ApplicationHandler<AppEvent> for App {
                     SidePanels {
                         plugins: &mut self.plugin_panel,
                         limits: &mut self.limits_panel,
+                        passwords: &mut self.passwords,
                     },
                     &tokens_file,
                     &mut self.chrome,
@@ -1386,6 +1416,12 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
             let proxy = event_loop.create_proxy();
             move || {
                 let _ = proxy.send_event(AppEvent::PluginJobDone);
+            }
+        }),
+        passwords: passwords::panel::PasswordPanel::new({
+            let proxy = event_loop.create_proxy();
+            move || {
+                let _ = proxy.send_event(AppEvent::PasswordsWake);
             }
         }),
         library,
