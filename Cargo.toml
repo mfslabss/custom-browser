@@ -29,6 +29,9 @@ tokio = { version = "1.54.2", features = ["rt", "time"] }
 # Checks plugin packs against the catalog's SHA-256 fingerprints. Servo already depends on
 # it, so it adds no new crates.
 sha2 = "0.10.9"
+# Decodes the background picture (src/backdrop.rs). Servo already builds this crate with
+# exactly these formats, so it adds no new crates.
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 # Servo's GL stack: our own page rendering context (src/page_context.rs) and the resource
 # limiter's pass-through context (src/limits/). Servo already depends on these exact
 # versions, so they add no new crates.

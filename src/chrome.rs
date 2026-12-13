@@ -8,13 +8,14 @@ use std::collections::HashMap;
 
 use egui::text::{LayoutJob, TextWrapping};
 use egui::text_selection::CCursorRange;
-use egui::{Button, FontId, Rect, Sense, Spinner, Stroke, TextEdit, Ui, pos2, vec2};
+use egui::{FontId, Rect, Response, Sense, Spinner, Stroke, TextEdit, Ui, pos2, vec2};
 use servo::{LoadStatus, WebView, WebViewId};
 
 use crate::address;
 use crate::browser::{Browser, Tab};
 use crate::editor::Element;
 use crate::library::{self, Library, Section};
+use crate::theme::icons::{self, Icon};
 use crate::theme::{self, Tokens};
 
 /// Something the person asked the browser to do.
@@ -114,9 +115,45 @@ pub fn tab_title(webview: &WebView) -> String {
     }
 }
 
-/// A button symbol. The arrows are only in egui's built-in monospace font (Hack).
-fn icon(symbol: &str, t: &Tokens) -> egui::RichText {
-    egui::RichText::new(symbol).font(FontId::monospace(t.font.icon))
+/// A square toolbar button showing `icon`: no frame at rest, a soft background fading in
+/// under the pointer, and the accent colour while `selected` (its panel is open). The icon
+/// is `font.icon` points across; the button is `side` points square.
+pub fn icon_button(
+    ui: &mut Ui,
+    t: &Tokens,
+    icon: Icon,
+    side: f32,
+    selected: bool,
+    enabled: bool,
+) -> Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(side, side), sense);
+    if ui.is_rect_visible(rect) {
+        // egui redraws only while the fade runs, so a still window stays at rest.
+        let hover = ui
+            .ctx()
+            .animate_bool(response.id.with("hover"), enabled && response.hovered());
+        let pressed = enabled && response.is_pointer_button_down_on();
+        let painter = ui.painter();
+        painter.rect_filled(
+            rect,
+            theme::egui_style::radius(t.rounding.widget),
+            theme::egui_style::icon_button_fill(t, hover, pressed, selected),
+        );
+        let size = t.font.icon.min(side * 0.6);
+        icons::paint(
+            painter,
+            rect,
+            size,
+            icon,
+            theme::egui_style::icon_color(t, hover, enabled, selected),
+        );
+    }
+    response
 }
 
 fn is_loading(webview: &WebView) -> bool {
@@ -163,12 +200,14 @@ pub fn tab_strip(
                 actions,
             );
         }
+        // Centred on the tabs' height.
         let new_tab = ui
-            .add(
-                Button::new("+")
-                    .min_size(vec2(button, button))
-                    .frame_when_inactive(false),
+            .allocate_ui_with_layout(
+                vec2(button, height),
+                egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                |ui| icon_button(ui, t, Icon::Plus, button * 0.85, false, true),
             )
+            .inner
             .on_hover_text(format!("New tab ({}+T)", cmd()));
         state.mark(new_tab.rect, Element::NewTabButton);
         if new_tab.clicked() {
@@ -195,15 +234,37 @@ fn tab(
     };
     state.mark(rect, element);
     let hovered = ui.rect_contains_pointer(rect);
+    // Fade the hover background in and out instead of switching it.
+    let hover = ui
+        .ctx()
+        .animate_bool(response.id.with("hover"), hovered && !selected);
     let (background, text_color) = theme::egui_style::tab_colors(t, selected, hovered);
+    let background = if selected {
+        background
+    } else {
+        let (rest, _) = theme::egui_style::tab_colors(t, false, false);
+        theme::egui_style::lerp_color(rest, background, hover)
+    };
     // A sleeping tab's title is faded.
     let text_color = if entry.is_asleep() {
         text_color.gamma_multiply(0.55)
     } else {
         text_color
     };
-    ui.painter()
-        .rect_filled(rect, theme::egui_style::tab_corners(t), background);
+    // Other tabs float a little above the toolbar; the selected one joins it.
+    let shape = if selected {
+        rect
+    } else {
+        Rect::from_min_max(rect.min, pos2(rect.max.x, rect.max.y - 4.0))
+    };
+    if selected && t.size.shadow_blur > 0.0 {
+        // A soft shadow so the selected tab stands out.
+        let shadow = theme::egui_style::shadow(t, -1.0, 0.5)
+            .as_shape(shape, theme::egui_style::tab_corners(t));
+        ui.painter().add(shadow);
+    }
+    theme::egui_style::paint_tab(ui.painter(), t, shape, background, selected);
+    let rect = shape;
 
     let pad = t.spacing.tab_padding_x;
     let close_size = (t.size.nav_button * 0.75).min(rect.height());
@@ -229,7 +290,12 @@ fn tab(
     }
 
     let title = entry.title();
-    let text_width = (close_rect.left() - t.spacing.item_x / 2.0 - text_left).max(0.0);
+    let text_right = if selected || hovered {
+        close_rect.left() - t.spacing.item_x / 2.0
+    } else {
+        rect.right() - pad
+    };
+    let text_width = (text_right - text_left).max(0.0);
     let mut job =
         LayoutJob::simple_singleline(title.clone(), FontId::proportional(t.font.body), text_color);
     job.wrap = TextWrapping::truncate_at_width(text_width);
@@ -237,11 +303,20 @@ fn tab(
     let text_pos = pos2(text_left, rect.center().y - galley.size().y / 2.0);
     ui.painter().galley(text_pos, galley, text_color);
 
-    let close = ui
-        .put(close_rect, Button::new("×").frame_when_inactive(false))
-        .on_hover_text(format!("Close tab ({}+W)", cmd()));
-    state.mark(close.rect, Element::CloseTabButton);
-    if close.clicked() || response.middle_clicked() {
+    // The close button shows on the selected tab and on the tab under the pointer, so
+    // the other titles get more room and the strip looks calmer.
+    let close_clicked = if selected || hovered {
+        let close = ui
+            .put(close_rect, |ui: &mut Ui| {
+                icon_button(ui, t, Icon::Close, close_size, false, true)
+            })
+            .on_hover_text(format!("Close tab ({}+W)", cmd()));
+        state.mark(close.rect, Element::CloseTabButton);
+        close.clicked()
+    } else {
+        false
+    };
+    if close_clicked || response.middle_clicked() {
         actions.push(Action::CloseTab(index));
     } else if response.clicked() {
         actions.push(Action::SelectTab(index));
@@ -255,7 +330,8 @@ fn tab(
     }
 }
 
-/// Back, forward, reload, the bookmarks, history and theme buttons, and the address bar.
+/// Back, forward and reload, the address bar, then the buttons that open the bookmarks,
+/// history, theme, limits and plugins panels.
 pub fn toolbar(
     ui: &mut Ui,
     t: &Tokens,
@@ -265,7 +341,7 @@ pub fn toolbar(
     actions: &mut Vec<Action>,
 ) {
     let webview = browser.active();
-    let button = vec2(t.size.nav_button, t.size.nav_button);
+    let side = t.size.nav_button;
     let back_key = if cfg!(target_os = "macos") {
         "Cmd+["
     } else {
@@ -276,83 +352,71 @@ pub fn toolbar(
     } else {
         "Alt+Right"
     };
+    let (bookmarks_key, history_key) = if cfg!(target_os = "macos") {
+        ("Cmd+Shift+O", "Cmd+Y")
+    } else {
+        ("Ctrl+Shift+O", "Ctrl+H")
+    };
 
     ui.horizontal_centered(|ui| {
-        let back = ui
-            .add_enabled(
-                webview.can_go_back(),
-                Button::new(icon("←", t)).min_size(button),
-            )
+        let back = icon_button(ui, t, Icon::Back, side, false, webview.can_go_back())
             .on_hover_text(format!("Back ({back_key})"));
         state.mark(back.rect, Element::NavButton);
         if back.clicked() {
             actions.push(Action::Back);
         }
-        let forward = ui
-            .add_enabled(
-                webview.can_go_forward(),
-                Button::new(icon("→", t)).min_size(button),
-            )
+        let forward = icon_button(ui, t, Icon::Forward, side, false, webview.can_go_forward())
             .on_hover_text(format!("Forward ({forward_key})"));
         state.mark(forward.rect, Element::NavButton);
         if forward.clicked() {
             actions.push(Action::Forward);
         }
-        let reload = ui
-            .add(Button::new(icon("↻", t)).min_size(button))
+        let reload = icon_button(ui, t, Icon::Reload, side, false, true)
             .on_hover_text(format!("Reload ({}+R or F5)", cmd()));
         state.mark(reload.rect, Element::NavButton);
         if reload.clicked() {
             actions.push(Action::Reload);
         }
-        let (bookmarks_key, history_key) = if cfg!(target_os = "macos") {
-            ("Cmd+Shift+O", "Cmd+Y")
-        } else {
-            ("Ctrl+Shift+O", "Ctrl+H")
-        };
-        for (section, key) in [
-            (Section::Bookmarks, bookmarks_key),
-            (Section::History, history_key),
+        ui.add_space(t.spacing.item_x);
+
+        // The panel buttons sit at the right; the address bar takes the room between.
+        const PANEL_BUTTONS: f32 = 5.0;
+        let item = ui.spacing().item_spacing.x;
+        let right = PANEL_BUTTONS * (side + item) + t.spacing.item_x;
+        let bar_width = (ui.available_width() - right).max(120.0);
+        ui.allocate_ui_with_layout(
+            vec2(bar_width, ui.available_height()),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| address_bar(ui, t, webview, library, state, actions),
+        );
+        ui.add_space(t.spacing.item_x);
+
+        for (section, icon, key) in [
+            (Section::Bookmarks, Icon::Bookmarks, bookmarks_key),
+            (Section::History, Icon::History, history_key),
         ] {
-            let button = ui
-                .add(
-                    Button::new(section.label())
-                        .selected(state.library == Some(section))
-                        .min_size(button),
-                )
-                .on_hover_text(format!(
-                    "Show your {} ({key})",
-                    section.label().to_lowercase()
-                ));
+            let button = icon_button(ui, t, icon, side, state.library == Some(section), true)
+                .on_hover_text(format!("{} ({key})", section.label()));
             state.mark(button.rect, Element::NavButton);
             if button.clicked() {
                 actions.push(Action::ShowLibrary(section));
             }
         }
-        let theme_button = ui
-            .add(
-                Button::new("Theme")
-                    .selected(state.editing)
-                    .min_size(button),
-            )
+        let theme_button = icon_button(ui, t, Icon::Theme, side, state.editing, true)
             .on_hover_text(format!(
-                "Edit the browser's colours and sizes ({}+Shift+E)",
+                "Theme: edit the browser's colours, sizes and background ({}+Shift+E)",
                 cmd()
             ));
         state.editor_toggle = Some(theme_button.rect);
         if theme_button.clicked() {
             actions.push(Action::ToggleEditor);
         }
-        let limits_button = ui
-            .add(
-                Button::new("Limits")
-                    .selected(state.limits_open)
-                    .min_size(button),
-            )
+        let limits_button = icon_button(ui, t, Icon::Limits, side, state.limits_open, true)
             .on_hover_text(format!(
-                "Limit how much CPU and memory the browser uses ({}+Shift+L)",
+                "Limits: how much CPU and memory the browser may use ({}+Shift+L)",
                 cmd()
             ));
+        state.mark(limits_button.rect, Element::NavButton);
         if limits_button.clicked() {
             actions.push(Action::ToggleLimits);
         }
@@ -361,7 +425,6 @@ pub fn toolbar(
             t,
             state.plugins_open,
         ));
-        address_bar(ui, t, webview, library, state, actions);
     });
 }
 

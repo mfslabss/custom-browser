@@ -2,12 +2,14 @@
 //!
 //! - [`tokens`]: the token names and their built-in values, and JSON parsing with checks.
 //! - [`egui_style`]: how tokens become egui's style.
+//! - [`icons`]: the buttons' icons, drawn with lines in the theme's colours.
 //! - [`watch`]: reloads the tokens file when it changes on disk.
 //!
 //! The tokens file is `theme/tokens.json` (relative to the folder the browser is started
 //! from), or the path in the `CUSTOM_BROWSER_TOKENS` environment variable.
 
 pub mod egui_style;
+pub mod icons;
 pub mod tokens;
 pub mod watch;
 
@@ -133,7 +135,7 @@ mod tests {
         use tokens::TokenValue;
         let mut tokens = Tokens::default();
         let names = Tokens::names();
-        assert_eq!(names.len(), 29 + tokens.numbers().len());
+        assert_eq!(names.len(), 33 + tokens.numbers().len());
         for name in &names {
             assert!(tokens.get(name).is_some(), "{name} cannot be read");
         }
@@ -179,10 +181,10 @@ mod tests {
     #[test]
     fn style_builds_from_defaults() {
         let style = egui_style::to_style(&Tokens::default());
-        assert_eq!(style.spacing.item_spacing, egui::vec2(8.0, 4.0));
+        assert_eq!(style.spacing.item_spacing, egui::vec2(6.0, 6.0));
         assert_eq!(
             style.visuals.panel_fill,
-            egui::Color32::from_rgb(0x1b, 0x1b, 0x21)
+            egui::Color32::from_rgb(0x17, 0x1a, 0x21)
         );
     }
 }

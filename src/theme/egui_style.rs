@@ -2,8 +2,8 @@
 //! map onto egui's own style fields.
 
 use egui::{
-    Color32, CornerRadius, FontFamily, FontId, Margin, Stroke, Style, TextStyle, Theme, Visuals,
-    vec2,
+    Color32, CornerRadius, FontFamily, FontId, Margin, Shadow, Stroke, Style, TextStyle, Theme,
+    Visuals, vec2,
 };
 
 use super::tokens::{Base, Color, Tokens};
@@ -47,6 +47,10 @@ pub fn to_style(t: &Tokens) -> Style {
     visuals.menu_corner_radius = radius(t.rounding.menu);
     visuals.selection.bg_fill = col(c.selection);
     visuals.selection.stroke = Stroke::new(border, col(c.accent));
+    visuals.text_cursor.stroke = Stroke::new(2.0, col(c.accent));
+    visuals.popup_shadow = shadow(t, 4.0, 1.0);
+    visuals.window_shadow = shadow(t, 8.0, 1.5);
+    visuals.collapsing_header_frame = false;
 
     let w = &mut visuals.widgets;
     // Labels, separators and other things you cannot click.
@@ -87,6 +91,7 @@ pub fn to_style(t: &Tokens) -> Style {
         state.bg_stroke = Stroke::new(border, col(stroke));
         state.fg_stroke = Stroke::new(border, col(text));
         state.corner_radius = widget_radius;
+        state.expansion = 0.0;
     }
 
     let mut style = Style {
@@ -104,6 +109,11 @@ pub fn to_style(t: &Tokens) -> Style {
     s.interact_size.y = t.size.widget_min_height;
     s.icon_width = t.size.icon;
     s.icon_width_inner = t.size.icon * 0.5;
+    s.icon_spacing = p.item_x;
+    s.scroll.bar_width = 6.0;
+    s.scroll.floating = true;
+    // Hover and press fades: short, and egui only redraws while one is running.
+    style.animation_time = 0.12;
 
     let f = &t.font;
     style.text_styles = [
@@ -131,6 +141,34 @@ pub fn to_style(t: &Tokens) -> Style {
     .into();
 
     style
+}
+
+/// A soft shadow from the `shadow` colour and `shadow_blur` size, dropped `drop` points down.
+/// `scale` widens it for bigger things such as floating windows.
+pub fn shadow(t: &Tokens, drop: f32, scale: f32) -> Shadow {
+    let blur = (t.size.shadow_blur * scale).round().clamp(0.0, 255.0) as u8;
+    if blur == 0 {
+        return Shadow::NONE;
+    }
+    Shadow {
+        offset: [0, drop.round() as i8],
+        blur,
+        spread: 0,
+        color: t.color.shadow.into(),
+    }
+}
+
+/// The tokens to draw the chrome with while a backdrop picture shows behind it: the tab
+/// strip and toolbar become see-through by `backdrop.chrome_opacity`, so the picture shows
+/// through them. Everything else is unchanged, so panels and text stay readable.
+pub fn over_backdrop(t: &Tokens) -> Tokens {
+    let mut t = t.clone();
+    let opacity = t.backdrop.chrome_opacity;
+    let fade = |c: &mut Color| c.a = (f32::from(c.a) * opacity).round() as u8;
+    fade(&mut t.color.tab_strip_background);
+    fade(&mut t.color.toolbar_background);
+    fade(&mut t.color.tab_background_active);
+    t
 }
 
 /// The toolbar's frame: background, padding, corners. Its height is set on the panel.
@@ -166,6 +204,85 @@ pub fn tab_colors(t: &Tokens, selected: bool, hovered: bool) -> (Color32, Color3
     }
 }
 
+/// Paint a tab's shape: rounded on top, and for the selected tab small outward curves at
+/// the bottom corners so it flows into the toolbar below, like a folder tab.
+pub fn paint_tab(
+    painter: &egui::Painter,
+    t: &Tokens,
+    rect: egui::Rect,
+    fill: Color32,
+    flare: bool,
+) {
+    if fill.a() == 0 {
+        return;
+    }
+    painter.rect_filled(rect, tab_corners(t), fill);
+    let r = t.rounding.tab.min(rect.height() / 2.0).min(12.0);
+    if !flare || r < 1.0 {
+        return;
+    }
+    // Each curve is a fan of triangles from the bottom corner, filling the space between
+    // the tab's side and a quarter circle: only convex pieces, so it blends correctly even
+    // when the colour is see-through.
+    let bottom = rect.bottom();
+    for (corner_x, side) in [(rect.left(), -1.0f32), (rect.right(), 1.0f32)] {
+        let center = egui::pos2(corner_x + side * r, bottom - r);
+        let corner = egui::pos2(corner_x, bottom);
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(corner, fill);
+        const STEPS: u32 = 8;
+        for i in 0..=STEPS {
+            let a = std::f32::consts::FRAC_PI_2 * i as f32 / STEPS as f32;
+            // From the tab's side (level with the circle's centre) down to the bottom edge.
+            let p = egui::pos2(center.x - side * r * a.cos(), center.y + r * a.sin());
+            mesh.colored_vertex(p, fill);
+        }
+        for i in 1..=STEPS {
+            mesh.add_triangle(0, i, i + 1);
+        }
+        painter.add(mesh);
+    }
+}
+
+/// Background of a toolbar icon button: clear at rest, fading in under the pointer
+/// (`hover` goes from 0 to 1), darker while pressed, tinted while its panel is open.
+pub fn icon_button_fill(t: &Tokens, hover: f32, pressed: bool, selected: bool) -> Color32 {
+    let c = &t.color;
+    if pressed {
+        return c.widget_background_active.into();
+    }
+    let rest = if selected {
+        Color32::from(c.accent).gamma_multiply(0.18)
+    } else {
+        Color32::TRANSPARENT
+    };
+    lerp_color(rest, c.widget_background_hover.into(), hover)
+}
+
+/// Colour of a toolbar icon.
+pub fn icon_color(t: &Tokens, hover: f32, enabled: bool, selected: bool) -> Color32 {
+    let c = &t.color;
+    if !enabled {
+        return Color32::from(c.text_weak).gamma_multiply(0.5);
+    }
+    if selected {
+        return c.accent.into();
+    }
+    lerp_color(c.text.into(), c.text_strong.into(), hover)
+}
+
+/// Mix two colours: `amount` 0 is `a`, 1 is `b`.
+pub fn lerp_color(a: Color32, b: Color32, amount: f32) -> Color32 {
+    let amount = amount.clamp(0.0, 1.0);
+    let mix = |x: u8, y: u8| (f32::from(x) + (f32::from(y) - f32::from(x)) * amount).round() as u8;
+    Color32::from_rgba_premultiplied(
+        mix(a.r(), b.r()),
+        mix(a.g(), b.g()),
+        mix(a.b(), b.b()),
+        mix(a.a(), b.a()),
+    )
+}
+
 /// Corners of a tab: rounded on top, square where it meets the toolbar.
 pub fn tab_corners(t: &Tokens) -> CornerRadius {
     let r = radius(t.rounding.tab);
@@ -184,10 +301,22 @@ pub fn address_bar_frame(t: &Tokens, focused: bool) -> egui::Frame {
     } else {
         t.color.address_bar_border
     };
+    // While typing, a soft glow in the focus colour rings the bar.
+    let glow = if focused && t.size.shadow_blur > 0.0 {
+        Shadow {
+            offset: [0, 0],
+            blur: 8,
+            spread: 1,
+            color: Color32::from(t.color.address_bar_border_focus).gamma_multiply(0.35),
+        }
+    } else {
+        Shadow::NONE
+    };
     egui::Frame::new()
         .fill(t.color.input_background.into())
         .stroke(Stroke::new(t.size.border_width, Color32::from(border)))
         .corner_radius(radius(t.rounding.address_bar))
+        .shadow(glow)
         .inner_margin(Margin::symmetric(
             margin(t.spacing.address_bar_padding_x),
             0,
@@ -207,6 +336,32 @@ pub fn library_panel_frame(t: &Tokens) -> egui::Frame {
     egui::Frame::new()
         .fill(t.color.panel_background.into())
         .inner_margin(Margin::same(margin(t.spacing.menu_padding)))
+}
+
+/// A side panel such as Plugins: the panel background, roomy padding, and a thin line on
+/// its edge.
+pub fn side_panel_frame(t: &Tokens) -> egui::Frame {
+    egui::Frame::new()
+        .fill(t.color.panel_background.into())
+        .inner_margin(Margin::same(margin(t.spacing.window_padding)))
+        .stroke(Stroke::new(
+            t.size.border_width,
+            Color32::from(t.color.toolbar_border),
+        ))
+}
+
+/// A card in a panel list, such as a plugin: an outlined surface with rounded corners,
+/// a shade lighter than the panel, so its buttons still stand out.
+pub fn card_frame(t: &Tokens) -> egui::Frame {
+    let panel = Color32::from(t.color.panel_background);
+    egui::Frame::new()
+        .fill(lerp_color(panel, t.color.toolbar_background.into(), 0.5))
+        .stroke(Stroke::new(
+            t.size.border_width,
+            Color32::from(t.color.toolbar_border),
+        ))
+        .corner_radius(radius(t.rounding.window))
+        .inner_margin(Margin::same(margin(t.spacing.window_padding)))
 }
 
 /// The colour drawn behind everything, ready for a wgpu clear. An sRGB surface expects

@@ -1,0 +1,11 @@
+{
+  "id": "graphite",
+  "name": "Graphite",
+  "version": "1.0.0",
+  "author": "custom-browser",
+  "description": "The refined dark look the browser comes with. Use it to go back to the default after trying another theme.",
+  "kind": "theme",
+  "theme": {
+    "base": "dark"
+  }
+}

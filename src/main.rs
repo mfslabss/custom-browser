@@ -16,6 +16,7 @@
 //! and a Servo frame with visible content has been drawn (used by headless CI).
 
 mod address;
+mod backdrop;
 mod bookmarks;
 mod browser;
 mod catalog;
@@ -30,6 +31,7 @@ mod page_context;
 mod plugin_panel;
 mod plugins;
 mod search;
+mod start_page;
 mod store;
 mod theme;
 
@@ -75,6 +77,8 @@ enum AppEvent {
     TokensReloaded(Box<theme::watch::Reload>),
     /// A job started from the Plugins panel finished.
     PluginJobDone,
+    /// The background picture was found and decoded (or that failed).
+    BackdropLoaded,
 }
 
 /// The tokens in use, and a problem with the tokens file to show in the toolbar, if any.
@@ -105,6 +109,8 @@ struct Gfx {
     text_edit_focused: bool,
     clear_color: wgpu::Color,
     stats: frame_stats::FrameStats,
+    /// The new-tab page is showing instead of a web page, so the mouse goes to it.
+    start_page: bool,
 }
 
 /// The texture the page is drawn from. egui shows it by `id`; new frames are written
@@ -119,6 +125,8 @@ struct PageTexture {
 struct SidePanels<'a> {
     plugins: &'a mut plugin_panel::PluginPanel,
     limits: &'a mut limits::panel::LimitsPanel,
+    /// The app background, drawn behind everything (and edited in the theme editor).
+    backdrop: &'a mut backdrop::Backdrop,
 }
 
 /// What happened during one call to [`Gfx::render`].
@@ -192,6 +200,7 @@ impl Gfx {
             text_edit_focused: false,
             clear_color,
             stats: frame_stats::FrameStats::from_env(),
+            start_page: false,
         })
     }
 
@@ -224,7 +233,10 @@ impl Gfx {
         let SidePanels {
             plugins: plugin_panel,
             limits: limits_panel,
+            backdrop,
         } = panels;
+        // A tab with nothing loaded shows the new-tab page instead of Servo's blank page.
+        let blank = browser.is_some_and(|b| start_page::shows_for(b.active().url().as_ref()));
         let mut report = FrameReport::default();
         let ctx = self.egui_state.egui_ctx().clone();
         let frame_start = Instant::now();
@@ -273,6 +285,7 @@ impl Gfx {
         chrome_state.editor_toggle = None;
         chrome_state.plugins_open = plugin_panel.open;
         let output = ctx.run_ui(raw_input, |ui| {
+            backdrop.paint(ui.ctx(), &theme.tokens);
             if editor.open {
                 // The editor keeps egui's own dark look rather than the tokens, so it stays
                 // readable whatever colours are picked. Added first, so it runs the full
@@ -287,8 +300,13 @@ impl Gfx {
                     .min_size(300.0)
                     .show(ui, |ui| {
                         ui.set_style(style);
-                        tokens_changed =
-                            editor.panel(ui, &mut theme.tokens, tokens_file, theme.error.is_some());
+                        tokens_changed = editor.panel(
+                            ui,
+                            &mut theme.tokens,
+                            tokens_file,
+                            theme.error.is_some(),
+                            backdrop,
+                        );
                     });
             }
             if limits_panel.open {
@@ -306,7 +324,14 @@ impl Gfx {
                         limits_changed = limits_panel.panel(ui);
                     });
             }
-            let tokens = &theme.tokens;
+            // Over a background picture, the tab strip and toolbar are see-through.
+            let see_through;
+            let tokens = if backdrop.has_picture() {
+                see_through = theme::egui_style::over_backdrop(&theme.tokens);
+                &see_through
+            } else {
+                &theme.tokens
+            };
             plugin_panel.show(ui, tokens);
             let mut chrome_area = egui::Rect::NOTHING;
             if let Some(browser) = browser {
@@ -368,6 +393,10 @@ impl Gfx {
                 .show(ui, |ui| {
                     page_rect = ui.max_rect();
                     match page_texture {
+                        _ if blank => {
+                            chrome_state.mark_behind(page_rect, editor::Element::Backdrop);
+                            start_page::show(ui, tokens, library, &mut actions);
+                        }
                         Some((id, size)) => {
                             // Show the frame at 1:1 device pixels, anchored top-left, so a
                             // frame from before a resize is never stretched. Painted directly:
@@ -396,10 +425,15 @@ impl Gfx {
                 });
             // Over the page, show the pointer shape the page asks for (a hand over links,
             // a text cursor over text).
-            let over_page = ui
-                .ctx()
-                .pointer_hover_pos()
-                .is_some_and(|p| page_rect.contains(p));
+            let over_page = !blank
+                && ui
+                    .ctx()
+                    .pointer_hover_pos()
+                    .is_some_and(|p| page_rect.contains(p));
+            if blank {
+                // In edit mode, the new-tab page can be clicked to edit the background.
+                chrome_area = chrome_area.union(page_rect);
+            }
             if let (true, Some(browser)) = (over_page, browser) {
                 ui.ctx()
                     .set_cursor_icon(input::cursor_icon(browser.active().cursor()));
@@ -428,6 +462,7 @@ impl Gfx {
             .map(|v| v.repaint_delay)
             .filter(|delay| *delay < Duration::from_secs(3600));
         self.text_edit_focused = ctx.text_edit_focused();
+        self.start_page = blank;
         report.actions = actions;
         report.tokens_changed = tokens_changed;
         report.limits_changed = limits_changed;
@@ -617,6 +652,8 @@ struct App {
     plugin_panel: plugin_panel::PluginPanel,
     /// Bookmarks and history.
     library: Library,
+    /// The app background picture (see [`backdrop`]).
+    backdrop: backdrop::Backdrop,
     gfx: Option<Gfx>,
     browser: Option<Browser>,
     chrome: ChromeState,
@@ -653,8 +690,10 @@ impl App {
 
     fn pointer_over_page(&self) -> bool {
         self.gfx.as_ref().is_some_and(|gfx| {
-            gfx.page_rect
-                .contains(egui::pos2(self.cursor.x as f32, self.cursor.y as f32))
+            !gfx.start_page
+                && gfx
+                    .page_rect
+                    .contains(egui::pos2(self.cursor.x as f32, self.cursor.y as f32))
         })
     }
 
@@ -1056,6 +1095,7 @@ impl ApplicationHandler<AppEvent> for App {
         println!("loading {}", shorten(self.url.as_str()));
         window.request_redraw();
         self.gfx = Some(gfx);
+        self.backdrop.reload(self.theme.tokens.backdrop.blur);
         self.limits_due = self.limits_interval().map(|every| Instant::now() + every);
     }
 
@@ -1126,7 +1166,16 @@ impl ApplicationHandler<AppEvent> for App {
                 }
                 self.record_history();
             }
+            AppEvent::BackdropLoaded => {
+                if let Some(gfx) = &self.gfx
+                    && self.backdrop.poll(gfx.egui_state.egui_ctx())
+                {
+                    gfx.window.request_redraw();
+                }
+            }
             AppEvent::PluginJobDone => {
+                // A backdrop pack may have been turned on or off.
+                self.backdrop.check_file(self.theme.tokens.backdrop.blur);
                 if self.plugin_panel.poll() {
                     let (search, error) = search::load(&search::settings_path());
                     if let Some(err) = error {
@@ -1148,6 +1197,7 @@ impl ApplicationHandler<AppEvent> for App {
                     if let Some(gfx) = self.gfx.as_mut() {
                         gfx.apply_tokens(&tokens);
                     }
+                    self.backdrop.check_blur(tokens.backdrop.blur);
                     self.theme = ThemeState {
                         tokens,
                         error: None,
@@ -1238,6 +1288,12 @@ impl ApplicationHandler<AppEvent> for App {
                 self.update_pacer();
             }
             WindowEvent::ModifiersChanged(mods) => self.modifiers = mods.state(),
+            // A picture dropped on the window while the theme editor is open becomes the
+            // background.
+            WindowEvent::DroppedFile(path) if self.editor.open => {
+                editor::dropped_picture(&mut self.backdrop, &path, self.theme.tokens.backdrop.blur);
+                gfx.window.request_redraw();
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = position;
                 self.mouse_moved();
@@ -1291,12 +1347,14 @@ impl ApplicationHandler<AppEvent> for App {
                     SidePanels {
                         plugins: &mut self.plugin_panel,
                         limits: &mut self.limits_panel,
+                        backdrop: &mut self.backdrop,
                     },
                     &tokens_file,
                     &mut self.chrome,
                 );
                 if report.tokens_changed {
                     gfx.apply_tokens(&self.theme.tokens);
+                    self.backdrop.check_blur(self.theme.tokens.backdrop.blur);
                 }
                 let limits_changed = report.limits_changed;
                 // Chrome animations follow the frame-rate limit too.
@@ -1389,6 +1447,12 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
             }
         }),
         library,
+        backdrop: backdrop::Backdrop::new({
+            let proxy = event_loop.create_proxy();
+            move || {
+                let _ = proxy.send_event(AppEvent::BackdropLoaded);
+            }
+        }),
         gfx: None,
         browser: None,
         chrome: ChromeState::default(),
