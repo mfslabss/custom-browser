@@ -17,7 +17,9 @@ mod address;
 mod browser;
 mod chrome;
 mod editor;
+mod frame_stats;
 mod input;
+mod page_context;
 mod search;
 mod theme;
 
@@ -77,13 +79,27 @@ struct Gfx {
     config: wgpu::SurfaceConfiguration,
     egui_state: egui_winit::State,
     egui_renderer: egui_wgpu::Renderer,
-    /// Latest Servo frame, uploaded as an egui texture.
-    page_texture: Option<egui::TextureHandle>,
+    /// GPU texture holding the latest Servo frame, drawn by egui.
+    page: Option<PageTexture>,
+    /// The latest Servo frame read back from Servo's GL context. Reused for every frame,
+    /// so drawing an animation does not allocate.
+    page_pixels: Vec<u8>,
+    /// A Servo frame with more than one colour in it has been seen (for the smoke test).
+    page_content_seen: bool,
     /// Where the page is drawn, in physical pixels (for mapping mouse input).
     page_rect: egui::Rect,
     /// A text field in the chrome (the address bar) has the keyboard.
     text_edit_focused: bool,
     clear_color: wgpu::Color,
+    stats: frame_stats::FrameStats,
+}
+
+/// The texture the page is drawn from. egui shows it by `id`; new frames are written
+/// straight into it, and it is only replaced when the page size changes.
+struct PageTexture {
+    texture: wgpu::Texture,
+    id: egui::TextureId,
+    size: PhysicalSize<u32>,
 }
 
 /// What happened during one call to [`Gfx::render`].
@@ -146,10 +162,13 @@ impl Gfx {
             config,
             egui_state,
             egui_renderer,
-            page_texture: None,
+            page: None,
+            page_pixels: Vec::new(),
+            page_content_seen: false,
             page_rect: egui::Rect::NOTHING,
             text_edit_focused: false,
             clear_color,
+            stats: frame_stats::FrameStats::from_env(),
         })
     }
 
@@ -179,27 +198,24 @@ impl Gfx {
     ) -> FrameReport {
         let mut report = FrameReport::default();
         let ctx = self.egui_state.egui_ctx().clone();
+        let frame_start = Instant::now();
 
-        if let Some(image) = browser.and_then(Browser::take_frame) {
-            let size = [image.width() as usize, image.height() as usize];
-            let pixels = image.as_raw();
-            report.new_page_content = pixels
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .any(|p| p[..] != pixels[..4]);
-            // Servo's framebuffer holds premultiplied alpha.
-            let color_image = egui::ColorImage::from_rgba_premultiplied(size, pixels);
-            match &mut self.page_texture {
-                Some(tex) => tex.set(color_image, egui::TextureOptions::NEAREST),
-                None => {
-                    self.page_texture = Some(ctx.load_texture(
-                        "servo-page",
-                        color_image,
-                        egui::TextureOptions::NEAREST,
-                    ))
-                }
+        if let Some(browser) = browser
+            && let Some((size, times)) =
+                browser.take_frame(&mut self.page_pixels, self.stats.enabled())
+        {
+            let upload_start = Instant::now();
+            if !self.page_content_seen {
+                let pixels = &self.page_pixels;
+                self.page_content_seen = pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|p| p[..] != pixels[..4]);
+                report.new_page_content = self.page_content_seen;
             }
+            self.upload_page(size);
+            self.stats.page_frame(times, upload_start.elapsed());
         }
 
         let frame = match self.surface.get_current_texture() {
@@ -218,7 +234,7 @@ impl Gfx {
 
         let raw_input = self.egui_state.take_egui_input(&self.window);
         let mut page_rect = egui::Rect::NOTHING;
-        let page_texture = self.page_texture.clone();
+        let page_texture = self.page.as_ref().map(|p| (p.id, p.size));
         let mut actions = Vec::new();
         let mut tokens_changed = false;
         chrome_state.regions.clear();
@@ -292,21 +308,24 @@ impl Gfx {
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {
                     page_rect = ui.max_rect();
-                    match &page_texture {
-                        Some(tex) => {
+                    match page_texture {
+                        Some((id, size)) => {
                             // Show the frame at 1:1 device pixels, anchored top-left, so a
                             // frame from before a resize is never stretched. Painted directly:
                             // an `egui::Image` widget sizes itself from the texture's pixel
                             // count as if pixels were points, which with display scaling
                             // above 100% (common on Windows) blew the page up and centred
                             // it, so clicks landed in the wrong place.
-                            let size = tex.resolution_vec2() / ui.ctx().pixels_per_point();
+                            let size = egui::vec2(size.width as f32, size.height as f32)
+                                / ui.ctx().pixels_per_point();
                             ui.painter().image(
-                                tex.id(),
+                                id,
                                 egui::Rect::from_min_size(page_rect.min, size),
+                                // Upside down: the texture holds the rows as OpenGL stores
+                                // them, bottom row first, and flipping while drawing is free.
                                 egui::Rect::from_min_max(
-                                    egui::pos2(0.0, 0.0),
-                                    egui::pos2(1.0, 1.0),
+                                    egui::pos2(0.0, 1.0),
+                                    egui::pos2(1.0, 0.0),
                                 ),
                                 egui::Color32::WHITE,
                             );
@@ -409,7 +428,70 @@ impl Gfx {
             self.egui_renderer.free_texture(&id);
         }
         report.presented = true;
+        self.stats.window_frame(frame_start.elapsed());
         report
+    }
+
+    /// Copy the frame in `page_pixels` into the page texture, making a new texture only
+    /// when the page size changed.
+    fn upload_page(&mut self, size: PhysicalSize<u32>) {
+        let extent = wgpu::Extent3d {
+            width: size.width,
+            height: size.height,
+            depth_or_array_layers: 1,
+        };
+        if self.page.as_ref().is_none_or(|p| p.size != size) {
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("servo-page"),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                // The format egui-wgpu expects for images: gamma-space bytes with
+                // premultiplied alpha, which is exactly what Servo's framebuffer holds.
+                // (An sRGB format would make the GPU decode the colours twice.)
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let id = match self.page.take() {
+                // Point the existing egui image at the new texture; the old one is freed
+                // once the GPU is done with it.
+                Some(old) => {
+                    self.egui_renderer.update_egui_texture_from_wgpu_texture(
+                        &self.device,
+                        &view,
+                        wgpu::FilterMode::Nearest,
+                        old.id,
+                    );
+                    old.id
+                }
+                None => self.egui_renderer.register_native_texture(
+                    &self.device,
+                    &view,
+                    wgpu::FilterMode::Nearest,
+                ),
+            };
+            self.page = Some(PageTexture { texture, id, size });
+        }
+        let Some(page) = &self.page else { return };
+        let len = size.width as usize * size.height as usize * 4;
+        self.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &page.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &self.page_pixels[..len],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size.width * 4),
+                rows_per_image: Some(size.height),
+            },
+            extent,
+        );
     }
 
     /// Initial size of the page area, before egui has laid anything out.

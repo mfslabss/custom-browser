@@ -26,6 +26,15 @@ normal). Later runs start in seconds. To open a page straight away:
   window open in a new tab.
 - **Pages**: click, scroll and type in pages as usual.
 
+## Drawing speed
+
+Pages are painted on the graphics card and copied into the window once per new page
+frame, and only when the page actually changed. To see what each frame costs, run with
+`CUSTOM_BROWSER_FRAME_STATS=1` (in PowerShell: `$env:CUSTOM_BROWSER_FRAME_STATS=1;
+cargo run -- bench/animation.html`). `bench/animation.html` is a page that moves all the
+time, for testing. If pages look wrong or blank on your graphics card, set
+`CUSTOM_BROWSER_RENDERER=software` to paint them on the CPU instead (slower).
+
 ## Changing the look
 
 All toolbar colours and sizes are in [`theme/tokens.json`](theme/README.md), and changes
