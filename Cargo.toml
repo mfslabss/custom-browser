@@ -26,6 +26,19 @@ hyper-util = { version = "0.1.22", features = ["client-legacy", "http1", "tokio"
 hyper-rustls = { version = "0.27.10", default-features = false, features = ["http1", "tls12", "webpki-tokio", "aws-lc-rs"] }
 http-body-util = "0.1.5"
 tokio = { version = "1.54.2", features = ["rt", "time"] }
+# Used only by the resource limiter (src/limits/) to pass Servo's rendering context
+# through. Servo already depends on these exact versions, so they add no new crates.
+surfman = { version = "0.14.0", default-features = false }
+gleam = "0.15.1"
+glow = "0.17.0"
+
+# Used only to read the browser's own memory and CPU use (src/limits/usage.rs). Both are
+# already in the build through Servo.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
 
 [lints.rust]
 unsafe_code = "warn"

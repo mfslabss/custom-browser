@@ -33,6 +33,25 @@ show up while the browser is running. To change them visually, click **Theme** i
 toolbar (or press Ctrl+Shift+E), click a tab, button or the address bar, and pick new
 colours and sizes; they are saved to the file for you.
 
+## Keeping it light
+
+The browser limits how much CPU and memory it uses. Click **Limits** in the toolbar (or
+press Ctrl+Shift+L) to change the limits while browsing; changes work straight away and
+are saved to [`settings/limits.json`](settings/limits.json). Every limit has an on/off
+switch:
+
+- **Frame rate**: pages animate at most 60 frames a second (Servo's own clock runs at
+  120), 15 while another window is in front, and not at all while the window is minimised.
+- **Tabs**: at most 5 tabs stay loaded, and tabs you haven't looked at for 15 minutes go
+  to sleep. A sleeping tab's title is faded; click it and the page loads again (its
+  back/forward history starts afresh). Tabs playing sound or video stay awake.
+- **Helper threads**: Servo uses at most 2 threads per worker pool (needs a restart).
+- **Page script memory**: off by default; caps each page's JavaScript memory.
+
+The window title shows the browser's memory and CPU use (switch it off in the panel). To
+use a different limits file, set the `CUSTOM_BROWSER_LIMITS` environment variable to its
+path.
+
 ## Choosing the search engine
 
 Searches from the address bar and the start page's box go through the browser's own
