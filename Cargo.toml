@@ -63,6 +63,12 @@ arboard = { version = "3.7.0", default-features = false }
 # Used only to read the browser's own memory and CPU use (src/limits/usage.rs), and on
 # Windows to keep note-app tokens in Credential Manager (src/notes/secrets.rs). Both are
 # already in the build through Servo.
+# Video wallpapers (src/backdrop_video.rs), `media` feature only. Same versions Servo's
+# GStreamer support already uses, so they add no new crates.
+gstreamer = { version = "0.25.4", optional = true }
+gstreamer-app = { version = "0.25.2", optional = true }
+gstreamer-video = { version = "0.25.4", optional = true }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
 
@@ -72,7 +78,7 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Secur
 # Sound and video. Needs GStreamer installed (see docs/sound.md); build with
 # `cargo run --features media`. Off by default until Windows packaging is proven.
 [features]
-media = ["servo/media-gstreamer"]
+media = ["servo/media-gstreamer", "dep:gstreamer", "dep:gstreamer-app", "dep:gstreamer-video"]
 
 # Plain `cargo run` builds without optimisation, and an unoptimised Servo paints pages
 # many times slower. Optimise the dependencies (Servo, egui, wgpu...) even in dev builds;

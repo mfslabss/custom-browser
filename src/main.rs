@@ -17,6 +17,8 @@
 
 mod address;
 mod backdrop;
+#[cfg(feature = "media")]
+mod backdrop_video;
 mod bookmarks;
 mod browser;
 mod catalog;
