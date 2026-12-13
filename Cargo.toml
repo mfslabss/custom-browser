@@ -14,11 +14,6 @@ egui-wgpu = { version = "0.38.0", features = ["winit"] }
 wgpu = "30.0.2"
 pollster = "1.0.3"
 servo = "0.9.0"
-# Servo's GL stack, used directly for our own page rendering context (src/page_context.rs).
-# Same versions Servo 0.9 uses, so there is only one copy of each.
-surfman = "0.14.0"
-gleam = "0.15.1"
-glow = "0.17.0"
 url = "2.5.9"
 euclid = "0.22.14"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
@@ -34,6 +29,20 @@ tokio = { version = "1.54.2", features = ["rt", "time"] }
 # Checks plugin packs against the catalog's SHA-256 fingerprints. Servo already depends on
 # it, so it adds no new crates.
 sha2 = "0.10.9"
+# Servo's GL stack: our own page rendering context (src/page_context.rs) and the resource
+# limiter's pass-through context (src/limits/). Servo already depends on these exact
+# versions, so they add no new crates.
+surfman = { version = "0.14.0", default-features = false }
+gleam = "0.15.1"
+glow = "0.17.0"
+
+# Used only to read the browser's own memory and CPU use (src/limits/usage.rs). Both are
+# already in the build through Servo.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
 
 # Plain `cargo run` builds without optimisation, and an unoptimised Servo paints pages
 # many times slower. Optimise the dependencies (Servo, egui, wgpu...) even in dev builds;

@@ -10,22 +10,29 @@
 //!
 //! All tabs share that one rendering context. Only the selected tab's web view is shown in
 //! it; the others are hidden, so Servo stops painting (and throttles) them.
+//!
+//! Tabs not looked at for a while are put to sleep to save memory (see [`crate::limits`]):
+//! the web view is closed and only the address and title are kept. Selecting the tab
+//! loads the page again (its back/forward history starts afresh).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
 use euclid::Scale;
 use servo::{
-    CreateNewWebViewRequest, EventLoopWaker, InputEvent, LoadStatus, RenderingContext, Servo,
-    ServoBuilder, WebView, WebViewBuilder, WebViewDelegate, WebViewId,
+    CreateNewWebViewRequest, EventLoopWaker, InputEvent, LoadStatus, MediaSessionEvent,
+    MediaSessionPlaybackState, RenderingContext, Servo, ServoBuilder, WebView, WebViewBuilder,
+    WebViewDelegate, WebViewId,
 };
 use url::Url;
 use winit::dpi::PhysicalSize;
 use winit::window::Window;
 
 use crate::frame_stats::PageFrameTimes;
+use crate::limits::{self, Limits, pacer::PacedContext, pacer::Pacer};
 use crate::page_context::{PageRenderingContext, Renderer};
 
 /// Wakes the app's event loop from Servo's background threads, so it can call
@@ -48,7 +55,8 @@ impl EventLoopWaker for Waker {
 /// hands over once and the browser has to act on.
 struct Delegate {
     window: Arc<Window>,
-    rendering_context: Rc<PageRenderingContext>,
+    /// The context new web views are built with (the shared one, with the frame pacer).
+    rendering_context: Rc<dyn RenderingContext>,
     frame_ready: Cell<bool>,
     /// Web views a page opened (a link with `target="_blank"`, or `window.open`).
     opened: RefCell<Vec<WebView>>,
@@ -56,6 +64,8 @@ struct Delegate {
     closed: RefCell<Vec<WebViewId>>,
     /// Words submitted from the start page's search box, for the search layer.
     searches: RefCell<Vec<(WebViewId, String)>>,
+    /// Web views playing sound or video, which are never put to sleep.
+    playing: RefCell<HashSet<WebViewId>>,
     /// Pages that finished loading or changed their title, for history.
     page_events: RefCell<Vec<PageEvent>>,
 }
@@ -108,6 +118,17 @@ impl WebViewDelegate for Delegate {
         self.window.request_redraw();
     }
 
+    fn notify_media_session_event(&self, webview: WebView, event: MediaSessionEvent) {
+        if let MediaSessionEvent::PlaybackStateChange(state) = event {
+            let mut playing = self.playing.borrow_mut();
+            if matches!(state, MediaSessionPlaybackState::Playing) {
+                playing.insert(webview.id());
+            } else {
+                playing.remove(&webview.id());
+            }
+        }
+    }
+
     fn notify_closed(&self, webview: WebView) {
         self.closed.borrow_mut().push(webview.id());
         self.window.request_redraw();
@@ -138,12 +159,70 @@ impl WebViewDelegate for Delegate {
     }
 }
 
+/// One tab: its web view while awake, or what it showed while asleep.
+pub struct Tab {
+    webview: Option<WebView>,
+    /// The web view's id while awake, and the last one it had while asleep.
+    id: WebViewId,
+    /// What the page was when the tab went to sleep.
+    url: Option<Url>,
+    title: Option<String>,
+    /// When the tab was last on screen.
+    last_seen: Instant,
+}
+
+impl Tab {
+    fn new(webview: WebView) -> Self {
+        Self {
+            id: webview.id(),
+            webview: Some(webview),
+            url: None,
+            title: None,
+            last_seen: Instant::now(),
+        }
+    }
+
+    pub fn id(&self) -> WebViewId {
+        self.id
+    }
+
+    /// The tab's web view, unless the tab is asleep.
+    pub fn webview(&self) -> Option<&WebView> {
+        self.webview.as_ref()
+    }
+
+    pub fn is_asleep(&self) -> bool {
+        self.webview.is_none()
+    }
+
+    /// Text for the tab strip: the page title, else its address, else "New tab".
+    pub fn title(&self) -> String {
+        if let Some(webview) = &self.webview {
+            return crate::chrome::tab_title(webview);
+        }
+        let title = self.title.clone().unwrap_or_default();
+        if !title.trim().is_empty() {
+            return title;
+        }
+        let url = crate::address::display(self.url.as_ref());
+        if url.is_empty() {
+            "New tab".to_owned()
+        } else {
+            url
+        }
+    }
+}
+
 pub struct Browser {
     servo: Servo,
     rendering_context: Rc<PageRenderingContext>,
+    /// `rendering_context` with the frame pacer, which every web view is built with.
+    paced_context: Rc<dyn RenderingContext>,
+    pacer: Rc<Pacer>,
+    limits: Limits,
     delegate: Rc<Delegate>,
-    /// One web view per tab, in tab-strip order. Never empty.
-    tabs: Vec<WebView>,
+    /// One tab per entry, in tab-strip order. Never empty, and the selected one is awake.
+    tabs: Vec<Tab>,
     active: usize,
     scale: f64,
 }
@@ -154,29 +233,41 @@ impl Browser {
         wake: impl Fn() + Send + Sync + 'static,
         url: Url,
         size: PhysicalSize<u32>,
+        limits: Limits,
     ) -> Result<Self, String> {
         let rendering_context = Rc::new(PageRenderingContext::new(size, Renderer::from_env())?);
         rendering_context
             .make_current()
             .map_err(|e| format!("make Servo GL context current: {e:?}"))?;
 
+        let pacer = Rc::new(Pacer::new(&limits));
+        let paced_context: Rc<dyn RenderingContext> =
+            Rc::new(PacedContext::new(rendering_context.clone(), pacer.clone()));
+
+        let mut prefs = servo::Preferences::default();
+        limits.apply_to(&mut prefs);
         let servo = ServoBuilder::default()
+            .preferences(prefs)
             .event_loop_waker(Box::new(Waker(Arc::new(wake))))
             .build();
         servo.setup_logging();
 
         let delegate = Rc::new(Delegate {
             window: window.clone(),
-            rendering_context: rendering_context.clone(),
+            rendering_context: paced_context.clone(),
             frame_ready: Cell::new(false),
             opened: RefCell::new(Vec::new()),
             closed: RefCell::new(Vec::new()),
             searches: RefCell::new(Vec::new()),
+            playing: RefCell::new(HashSet::new()),
             page_events: RefCell::new(Vec::new()),
         });
         let mut browser = Self {
             servo,
             rendering_context,
+            paced_context,
+            pacer,
+            limits,
             delegate,
             tabs: Vec::new(),
             active: 0,
@@ -200,11 +291,11 @@ impl Browser {
         for webview in opened {
             // Put a page-opened tab right after the tab that opened it, and switch to it.
             let at = (self.active + 1).min(self.tabs.len());
-            self.tabs.insert(at, webview);
+            self.tabs.insert(at, Tab::new(webview));
             self.select(at);
         }
         for id in closed {
-            if let Some(index) = self.tabs.iter().position(|w| w.id() == id) {
+            if let Some(index) = self.tabs.iter().position(|t| t.id() == id) {
                 self.close(index);
             }
         }
@@ -223,18 +314,94 @@ impl Browser {
 
     /// Open `url` in a new tab after the current one, and switch to it.
     pub fn open_tab(&mut self, url: Url) {
-        let webview = WebViewBuilder::new(&self.servo, self.rendering_context.clone())
-            .url(url)
-            .hidpi_scale_factor(Scale::new(self.scale as f32))
-            .delegate(self.delegate.clone())
-            .build();
+        let webview = self.new_webview(url);
         let at = if self.tabs.is_empty() {
             0
         } else {
             self.active + 1
         };
-        self.tabs.insert(at, webview);
+        self.tabs.insert(at, Tab::new(webview));
         self.select(at);
+    }
+
+    fn new_webview(&self, url: Url) -> WebView {
+        WebViewBuilder::new(&self.servo, self.paced_context.clone())
+            .url(url)
+            .hidpi_scale_factor(Scale::new(self.scale as f32))
+            .delegate(self.delegate.clone())
+            .build()
+    }
+
+    /// Wake a sleeping tab: load its page again in a new web view.
+    fn wake(&mut self, index: usize) {
+        let tab = &self.tabs[index];
+        if !tab.is_asleep() {
+            return;
+        }
+        let url = tab
+            .url
+            .clone()
+            .unwrap_or_else(|| Url::parse("about:blank").expect("valid URL"));
+        let webview = self.new_webview(url);
+        let tab = &mut self.tabs[index];
+        tab.id = webview.id();
+        tab.webview = Some(webview);
+    }
+
+    /// Put the tab at `index` to sleep: remember its page and close the web view, which
+    /// frees the page's memory.
+    fn put_to_sleep(&mut self, index: usize) {
+        let tab = &mut self.tabs[index];
+        let Some(webview) = tab.webview.take() else {
+            return;
+        };
+        tab.url = webview.url();
+        tab.title = webview.page_title();
+        self.delegate.playing.borrow_mut().remove(&webview.id());
+        println!("limits: tab {:?} asleep to save memory", tab.title());
+        // Dropping the last handle to a web view makes Servo shut it down.
+    }
+
+    /// Put tabs to sleep as the limits say: those not seen for a while, and the ones seen
+    /// longest ago while more than the allowed number are awake.
+    pub fn sleep_idle_tabs(&mut self) {
+        let playing = self.delegate.playing.borrow().clone();
+        let states: Vec<_> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| limits::sleep::TabState {
+                awake: !tab.is_asleep(),
+                selected: i == self.active,
+                playing: playing.contains(&tab.id),
+                last_seen: tab.last_seen,
+            })
+            .collect();
+        let sleepy = limits::sleep::tabs_to_sleep(
+            &states,
+            Instant::now(),
+            self.limits.awake_tab_limit(),
+            self.limits.sleep_after(),
+        );
+        for index in sleepy {
+            self.put_to_sleep(index);
+        }
+    }
+
+    /// Use new limits from now on. Worker threads keep their number until a restart.
+    pub fn set_limits(&mut self, limits: &Limits) {
+        self.limits = limits.clone();
+        self.pacer.set_limits(limits);
+        // Pages opened from now on get the new JavaScript memory limit.
+        let mut prefs = servo::prefs::get().clone();
+        limits.apply_to(&mut prefs);
+        servo::prefs::set(prefs);
+        self.sleep_idle_tabs();
+    }
+
+    /// The frame clock, to tell it about the window's state.
+    pub fn pacer(&self) -> &Pacer {
+        &self.pacer
     }
 
     /// Switch to the tab at `index`.
@@ -242,8 +409,17 @@ impl Browser {
         if index >= self.tabs.len() {
             return;
         }
+        // The tab being left counts as seen until now.
+        if let Some(previous) = self.tabs.get_mut(self.active) {
+            previous.last_seen = Instant::now();
+        }
         self.active = index;
+        self.wake(index);
+        self.tabs[index].last_seen = Instant::now();
         for (i, webview) in self.tabs.iter().enumerate() {
+            let Some(webview) = &webview.webview else {
+                continue;
+            };
             if i == index {
                 webview.show();
             } else {
@@ -251,6 +427,7 @@ impl Browser {
                 webview.set_focused(false);
             }
         }
+        self.sleep_idle_tabs();
         // Repaint straight away so the old tab's picture does not linger.
         self.delegate.frame_ready.set(true);
         self.delegate.window.request_redraw();
@@ -263,17 +440,19 @@ impl Browser {
             return false;
         }
         // Dropping the last handle to a web view makes Servo shut it down.
-        self.tabs.remove(index);
+        let tab = self.tabs.remove(index);
+        self.delegate.playing.borrow_mut().remove(&tab.id);
         let active = if index < self.active || self.active >= self.tabs.len() {
             self.active.saturating_sub(1)
         } else {
             self.active
         };
+        self.active = active;
         self.select(active);
         true
     }
 
-    pub fn tabs(&self) -> &[WebView] {
+    pub fn tabs(&self) -> &[Tab] {
         &self.tabs
     }
 
@@ -283,7 +462,9 @@ impl Browser {
 
     /// The selected tab's web view. Use it for back, forward, reload, load and input.
     pub fn active(&self) -> &WebView {
-        &self.tabs[self.active]
+        self.tabs[self.active]
+            .webview()
+            .expect("the selected tab is always awake")
     }
 
     /// Send a mouse or keyboard event to the selected tab's page.
@@ -305,7 +486,7 @@ impl Browser {
 
     pub fn set_scale_factor(&mut self, scale: f64) {
         self.scale = scale;
-        for webview in &self.tabs {
+        for webview in self.tabs.iter().filter_map(Tab::webview) {
             webview.set_hidpi_scale_factor(Scale::new(scale as f32));
         }
     }

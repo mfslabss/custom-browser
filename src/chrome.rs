@@ -12,7 +12,7 @@ use egui::{Button, FontId, Rect, Sense, Spinner, Stroke, TextEdit, Ui, pos2, vec
 use servo::{LoadStatus, WebView, WebViewId};
 
 use crate::address;
-use crate::browser::Browser;
+use crate::browser::{Browser, Tab};
 use crate::editor::Element;
 use crate::library::{self, Library, Section};
 use crate::theme::{self, Tokens};
@@ -36,6 +36,8 @@ pub enum Action {
     FocusPage,
     /// Turn the theme editor's edit mode on or off.
     ToggleEditor,
+    /// Show or hide the Limits panel.
+    ToggleLimits,
     /// Open or close the Plugins panel.
     TogglePlugins,
     /// Bookmark the page in the selected tab, or remove its bookmark.
@@ -69,6 +71,8 @@ pub struct ChromeState {
     /// Every part of the chrome drawn this frame and where, back to front, so the theme
     /// editor can tell what was clicked.
     pub regions: Vec<(Rect, Element)>,
+    /// The Limits panel is open (its toolbar button shows as pressed).
+    pub limits_open: bool,
     /// Where the Theme button is this frame.
     pub editor_toggle: Option<Rect>,
     /// The bookmarks or history panel is open, showing this list.
@@ -146,12 +150,12 @@ pub fn tab_strip(
 
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        for (index, webview) in browser.tabs().iter().enumerate() {
+        for (index, entry) in browser.tabs().iter().enumerate() {
             let selected = index == browser.active_index();
             tab(
                 ui,
                 t,
-                webview,
+                entry,
                 selected,
                 vec2(width, height),
                 index,
@@ -176,7 +180,7 @@ pub fn tab_strip(
 fn tab(
     ui: &mut Ui,
     t: &Tokens,
-    webview: &WebView,
+    entry: &Tab,
     selected: bool,
     size: egui::Vec2,
     index: usize,
@@ -192,6 +196,12 @@ fn tab(
     state.mark(rect, element);
     let hovered = ui.rect_contains_pointer(rect);
     let (background, text_color) = theme::egui_style::tab_colors(t, selected, hovered);
+    // A sleeping tab's title is faded.
+    let text_color = if entry.is_asleep() {
+        text_color.gamma_multiply(0.55)
+    } else {
+        text_color
+    };
     ui.painter()
         .rect_filled(rect, theme::egui_style::tab_corners(t), background);
 
@@ -204,7 +214,7 @@ fn tab(
 
     // A spinner in front of the title while the page loads.
     let mut text_left = rect.left() + pad;
-    if is_loading(webview) {
+    if entry.webview().is_some_and(is_loading) {
         let icon = t.size.icon;
         let spinner_rect = Rect::from_center_size(
             pos2(text_left + icon / 2.0, rect.center().y),
@@ -218,7 +228,7 @@ fn tab(
         text_left += icon + t.spacing.item_x / 2.0;
     }
 
-    let title = tab_title(webview);
+    let title = entry.title();
     let text_width = (close_rect.left() - t.spacing.item_x / 2.0 - text_left).max(0.0);
     let mut job =
         LayoutJob::simple_singleline(title.clone(), FontId::proportional(t.font.body), text_color);
@@ -236,7 +246,13 @@ fn tab(
     } else if response.clicked() {
         actions.push(Action::SelectTab(index));
     }
-    response.on_hover_text(title);
+    if entry.is_asleep() {
+        response.on_hover_text(format!(
+            "{title}\n(Asleep to save memory. Click to load it again.)"
+        ));
+    } else {
+        response.on_hover_text(title);
+    }
 }
 
 /// Back, forward, reload, the bookmarks, history and theme buttons, and the address bar.
@@ -326,6 +342,19 @@ pub fn toolbar(
         state.editor_toggle = Some(theme_button.rect);
         if theme_button.clicked() {
             actions.push(Action::ToggleEditor);
+        }
+        let limits_button = ui
+            .add(
+                Button::new("Limits")
+                    .selected(state.limits_open)
+                    .min_size(button),
+            )
+            .on_hover_text(format!(
+                "Limit how much CPU and memory the browser uses ({}+Shift+L)",
+                cmd()
+            ));
+        if limits_button.clicked() {
+            actions.push(Action::ToggleLimits);
         }
         actions.extend(crate::plugin_panel::toolbar_button(
             ui,
