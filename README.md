@@ -24,7 +24,10 @@ normal). Later runs start in seconds. To open a page straight away:
 - **Tabs**: `+` or Ctrl+T opens a tab, click a tab to switch, `×`, a middle click or Ctrl+W
   closes it. Ctrl+Tab and Ctrl+Shift+Tab move between tabs. Links that open in a new
   window open in a new tab.
-- **Pages**: click, scroll and type in pages as usual.
+- **Pages**: click, scroll and type in pages as usual. Ctrl with `+` and `-` (Cmd on a
+  Mac) makes the page bigger or smaller, and Ctrl+0 puts it back to normal size.
+- **What works yet**: see [docs/readiness.md](docs/readiness.md) for which everyday
+  sites and features work, and what's planned next.
 - **Plugins**: click **Plugins** (or press Ctrl+Shift+P) to install and switch themes and
   search engines from the catalog. See [docs/plugins.md](docs/plugins.md).
 - **Bookmarks**: click the star at the end of the address bar (or press Ctrl+D) to save
@@ -41,6 +44,9 @@ anywhere, and git ignores them. History keeps the latest 5000 pages. To keep the
 else, set the `CUSTOM_BROWSER_DATA` environment variable to a folder. If a file gets
 damaged, the browser moves it aside to `*.json.broken` and starts a new one, so nothing is
 lost silently.
+
+Websites' cookies and saved data (what keeps you signed in) are in `data/servo`. They are
+written when you close the browser window, so sign-ins survive a restart.
 
 ## Drawing speed
 

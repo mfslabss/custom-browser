@@ -159,6 +159,24 @@ impl WebViewDelegate for Delegate {
     }
 }
 
+/// Servo's start-up options. The only one changed is where Servo keeps cookies, saved
+/// logins for HTTP sign-in prompts, local storage and the list of HTTPS-only sites:
+/// `data/servo` (or `servo` inside `CUSTOM_BROWSER_DATA`). Without it Servo keeps them in
+/// memory only, so every site forgets you were signed in when the browser restarts.
+/// Servo writes the files when it shuts down, which happens when the window is closed.
+fn servo_opts() -> servo::Opts {
+    let dir = crate::store::data_dir().join("servo");
+    let mut opts = servo::Opts::default();
+    match std::fs::create_dir_all(&dir) {
+        Ok(()) => opts.config_dir = Some(dir),
+        Err(err) => eprintln!(
+            "cookies won't be kept: can't create {}: {err}",
+            dir.display()
+        ),
+    }
+    opts
+}
+
 /// One tab: its web view while awake, or what it showed while asleep.
 pub struct Tab {
     webview: Option<WebView>,
@@ -247,6 +265,7 @@ impl Browser {
         let mut prefs = servo::Preferences::default();
         limits.apply_to(&mut prefs);
         let servo = ServoBuilder::default()
+            .opts(servo_opts())
             .preferences(prefs)
             .event_loop_waker(Box::new(Waker(Arc::new(wake))))
             .build();
