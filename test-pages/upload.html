@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>File upload test</title>
+<body style="font-family:sans-serif;padding:24px">
+<h2>File upload test</h2>
+<p>One file: <input type="file" id="one"></p>
+<p>Several images: <input type="file" id="many" multiple accept=".png,.jpg"></p>
+<pre id="out">Nothing chosen yet.</pre>
+<script>
+for (const id of ["one", "many"]) {
+  document.getElementById(id).addEventListener("change", e => {
+    const names = [...e.target.files].map(f => f.name + " (" + f.size + " bytes)");
+    document.getElementById("out").textContent = id + ": " + names.join(", ");
+    document.title = "chosen: " + names.join(", ");
+  });
+}
+</script>

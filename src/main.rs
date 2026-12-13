@@ -78,6 +78,8 @@ enum AppEvent {
     PluginJobDone,
     /// The background picture was found and decoded (or that failed).
     BackdropLoaded,
+    /// A file window (for a page's file input) was closed.
+    FileWindowClosed,
     /// The Passwords panel has news (a vault was unlocked, a page answered).
     PasswordsWake,
     /// The page was read, or a note was sent, for the Notes panel.
@@ -1392,6 +1394,11 @@ impl ApplicationHandler<AppEvent> for App {
                 }
                 self.record_history();
             }
+            AppEvent::FileWindowClosed => {
+                if let Some(gfx) = &self.gfx {
+                    gfx.window.request_redraw();
+                }
+            }
             AppEvent::BackdropLoaded => {
                 if let Some(gfx) = &self.gfx
                     && self.backdrop.poll(gfx.egui_state.egui_ctx())
@@ -1592,6 +1599,7 @@ impl ApplicationHandler<AppEvent> for App {
                 let tokens_file = self.tokens_path.display().to_string();
                 if let Some(browser) = &self.browser {
                     self.popups.receive(browser.take_popups());
+                    self.popups.poll_files();
                     if let Some((tab, (x, y))) = self.popups.take_reopen()
                         && tab == browser.active().id()
                     {
@@ -1717,10 +1725,17 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
         }
     });
     println!("downloads: {}", downloads.folder().display());
+    let mut popups = popups::Popups::new(pages, pages_path);
+    popups.file_wake = Some({
+        let proxy = event_loop.create_proxy();
+        std::sync::Arc::new(move || {
+            let _ = proxy.send_event(AppEvent::FileWindowClosed);
+        })
+    });
     let mut app = App {
         proxy: event_loop.create_proxy(),
         limits_panel: limits::panel::LimitsPanel::new(limits, limits_path),
-        popups: popups::Popups::new(pages, pages_path),
+        popups,
         meter: limits::usage::Meter::default(),
         usage_window: usage_window::UsageWindow::default(),
         limits_due: None,

@@ -18,6 +18,7 @@
 
 pub mod ui;
 
+pub mod files;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -202,7 +203,18 @@ pub struct Popups {
     /// from the page's top-left corner.
     reopen: Option<(WebViewId, (f32, f32))>,
     last_reopen: Option<Instant>,
+    /// File windows that are open: the page's picker and the answer to wait for.
+    pickers: Vec<OpenPicker>,
+    /// Called from the helper thread when a file window closes, to wake the browser.
+    pub file_wake: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
 }
+
+/// A file window that is open: the tab, the page's picker and the answer to wait for.
+type OpenPicker = (
+    WebViewId,
+    servo::FilePicker,
+    std::sync::mpsc::Receiver<Option<Vec<PathBuf>>>,
+);
 
 /// What a page without a host (a file, a data: URL) is called in the boxes.
 pub(crate) const THIS_PAGE: &str = "This page";
@@ -271,6 +283,8 @@ impl Popups {
             guards: HashMap::new(),
             reopen: None,
             last_reopen: None,
+            pickers: Vec::new(),
+            file_wake: None,
         }
     }
 
@@ -282,6 +296,26 @@ impl Popups {
             Err(err) => eprintln!("pages: {err}"),
         }
         self.last_save = Some(result);
+    }
+
+    /// Hand finished file windows' answers to their pages.
+    pub fn poll_files(&mut self) {
+        let mut i = 0;
+        while i < self.pickers.len() {
+            match self.pickers[i].2.try_recv() {
+                Err(std::sync::mpsc::TryRecvError::Empty) => i += 1,
+                answer => {
+                    let (_, mut picker, _) = self.pickers.remove(i);
+                    match answer {
+                        Ok(Some(paths)) => {
+                            picker.select(&paths);
+                            picker.submit();
+                        }
+                        _ => picker.dismiss(),
+                    }
+                }
+            }
+        }
     }
 
     /// Take in what pages asked for. Anything switched off or blocked is dropped here,
@@ -340,6 +374,28 @@ impl Popups {
                                 menu: Box::new(menu),
                                 at: None,
                             }
+                        }
+                        EmbedderControl::FilePicker(picker) => {
+                            // One window per tab; a second click while it is open gets "cancel".
+                            if !self.pickers.iter().any(|(t, ..)| *t == tab) {
+                                let request = files::Request::new(
+                                    &picker
+                                        .filter_patterns()
+                                        .iter()
+                                        .map(|p| p.0.clone())
+                                        .collect::<Vec<_>>(),
+                                    picker.allow_select_multiple(),
+                                    picker.select_directory(),
+                                );
+                                let wake = self.file_wake.clone();
+                                let rx = files::pick(request, move || {
+                                    if let Some(w) = &wake {
+                                        w();
+                                    }
+                                });
+                                self.pickers.push((tab, picker, rx));
+                            }
+                            continue;
                         }
                         // Everything else (and anything switched off) gets Servo's default
                         // answer when dropped.
@@ -436,7 +492,7 @@ impl Popups {
     /// Whether something is open over the page in `tab`, so the page should not get the
     /// mouse and keyboard.
     pub fn covers_page(&self, tab: WebViewId) -> bool {
-        self.items.iter().any(|i| i.tab == tab)
+        self.items.iter().any(|i| i.tab == tab) || self.pickers.iter().any(|(t, ..)| *t == tab)
     }
 
     /// The first thing waiting to be shown for `tab`.
