@@ -25,7 +25,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use servo::{
-    AllowOrDenyRequest, EmbedderControl, EmbedderControlId, SelectElement, SimpleDialog, WebViewId,
+    AllowOrDenyRequest, ContextMenu, EmbedderControl, EmbedderControlId, SelectElement,
+    SimpleDialog, WebViewId,
 };
 use url::Url;
 
@@ -155,6 +156,12 @@ pub(crate) enum Kind {
         text: String,
     },
     Leave(AllowOrDenyRequest),
+    /// The right-click menu of a page. `at` is where it opens, in points, fixed on the
+    /// first frame it is drawn.
+    Menu {
+        menu: Box<ContextMenu>,
+        at: Option<egui::Pos2>,
+    },
 }
 
 pub(crate) struct Item {
@@ -359,6 +366,15 @@ impl Popups {
                             };
                             Kind::Dialog { dialog, text }
                         }
+                        EmbedderControl::ContextMenu(menu) => {
+                            // A new menu replaces any other open in the same tab.
+                            self.items
+                                .retain(|i| !(i.tab == tab && matches!(i.kind, Kind::Menu { .. })));
+                            Kind::Menu {
+                                menu: Box::new(menu),
+                                at: None,
+                            }
+                        }
                         EmbedderControl::FilePicker(picker) => {
                             // One window per tab; a second click while it is open gets "cancel".
                             if !self.pickers.iter().any(|(t, ..)| *t == tab) {
@@ -386,7 +402,7 @@ impl Popups {
                         _ => continue,
                     };
                     let offer_block = match kind {
-                        Kind::Dropdown { .. } => false,
+                        Kind::Dropdown { .. } | Kind::Menu { .. } => false,
                         _ => match self.count_dialog(tab, url.as_ref(), now) {
                             Some(offer) => offer,
                             None => continue,
@@ -441,8 +457,9 @@ impl Popups {
         if let Some(guard) = self.guards.get_mut(&tab) {
             guard.blocked = true;
         }
-        self.items
-            .retain(|i| i.tab != tab || matches!(i.kind, Kind::Dropdown { .. }));
+        self.items.retain(|i| {
+            i.tab != tab || matches!(i.kind, Kind::Dropdown { .. } | Kind::Menu { .. })
+        });
     }
 
     /// The site whose dialogs are blocked in `tab`, if any, for the "blocked" note.

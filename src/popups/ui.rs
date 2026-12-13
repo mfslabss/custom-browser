@@ -3,7 +3,7 @@
 //! egui style (window and menu frames), so the boxes follow the theme.
 
 use egui::{Align, Color32, Id, Key, Layout, Order, RichText, Ui, pos2, vec2};
-use servo::{SelectElementOptionOrOptgroup, SimpleDialog};
+use servo::{ContextMenuItem, SelectElementOptionOrOptgroup, SimpleDialog};
 
 use super::{EXPERIMENTAL, Item, Kind, Popups};
 use crate::browser::Browser;
@@ -58,6 +58,18 @@ pub fn show(ui: &mut Ui, popups: &mut Popups, browser: &Browser, page_rect: egui
                 ctx.request_repaint();
             }
         }
+        Kind::Menu { .. } => {
+            if let Some(done) = page_menu(&ctx, item, page_rect) {
+                let item = popups.items.remove(index);
+                if let Kind::Menu { menu, .. } = item.kind {
+                    match done {
+                        Some(action) => menu.select(action),
+                        None => menu.dismiss(),
+                    }
+                }
+                ctx.request_repaint();
+            }
+        }
         Kind::Dialog { .. } | Kind::Leave(_) => {
             // Dim the page so the box clearly belongs to it.
             ctx.layer_painter(egui::LayerId::new(
@@ -95,7 +107,7 @@ fn answer_dialog(item: Item, answer: Answer) {
         },
         (Kind::Leave(request), Answer::Ok) => request.allow(),
         (Kind::Leave(request), Answer::Cancel) => request.deny(),
-        (Kind::Dropdown { .. }, _) => {}
+        (Kind::Dropdown { .. } | Kind::Menu { .. }, _) => {}
     }
 }
 
@@ -188,6 +200,74 @@ fn dropdown(ctx: &egui::Context, item: &mut Item, page_rect: egui::Rect) -> Opti
         result = Some(multiple);
     }
     result
+}
+
+/// The right-click menu, where the mouse was when it opened. Returns `Some(Some(action))`
+/// when an entry was picked, `Some(None)` when it was closed without one. Servo decides
+/// which entries exist and which are greyed out (back and forward, copy and paste, link
+/// and picture entries); this only draws them.
+fn page_menu(
+    ctx: &egui::Context,
+    item: &mut Item,
+    page_rect: egui::Rect,
+) -> Option<Option<servo::ContextMenuAction>> {
+    let Kind::Menu { menu, at } = &mut item.kind else {
+        return None;
+    };
+    let origin = *at.get_or_insert_with(|| {
+        ctx.input(|i| i.pointer.latest_pos())
+            .filter(|p| page_rect.contains(*p))
+            .unwrap_or_else(|| page_rect.center())
+    });
+    let mut result = None;
+    let area = egui::Area::new(Id::unique("page-menu"))
+        .order(Order::Foreground)
+        .fixed_pos(origin)
+        .constrain_to(page_rect)
+        .show(ctx, |ui| {
+            egui::Frame::menu(ui.style()).show(ui, |ui| {
+                ui.set_width(190.0);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for entry in menu.items() {
+                    match entry {
+                        ContextMenuItem::Separator => {
+                            ui.separator();
+                        }
+                        ContextMenuItem::Item {
+                            label,
+                            action,
+                            enabled,
+                        } => {
+                            let button = egui::Button::new(menu_label(*action, label))
+                                .frame(false)
+                                .min_size(vec2(ui.available_width(), 24.0));
+                            if ui.add_enabled(*enabled, button).clicked() {
+                                result = Some(Some(*action));
+                            }
+                        }
+                    }
+                }
+            });
+        });
+    if result.is_none()
+        && (area.response.clicked_elsewhere()
+            || ctx.input(|i| i.key_pressed(Key::Escape))
+            || ctx.input(|i| i.pointer.secondary_clicked()))
+    {
+        result = Some(None);
+    }
+    result
+}
+
+/// The words on a menu entry: Servo's own, except where this browser calls things
+/// differently ("tab", not "view").
+fn menu_label(action: servo::ContextMenuAction, servo_label: &str) -> String {
+    use servo::ContextMenuAction as A;
+    match action {
+        A::OpenLinkInNewWebView => "Open Link in New Tab".to_owned(),
+        A::OpenImageInNewView => "Open Image in New Tab".to_owned(),
+        _ => servo_label.to_owned(),
+    }
 }
 
 /// Every label in a dropdown: options and group names.
@@ -286,7 +366,7 @@ fn dialog(
                                 }
                             }
                         }
-                        Kind::Dropdown { .. } => return,
+                        Kind::Dropdown { .. } | Kind::Menu { .. } => return,
                     };
                     if item.offer_block {
                         ui.checkbox(
