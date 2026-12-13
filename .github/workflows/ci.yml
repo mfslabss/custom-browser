@@ -42,8 +42,8 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: cargo test
         run: cargo test --locked
-      - name: Smoke test (load the built-in page in Servo and draw it inside the egui window under Xvfb)
+      - name: Smoke test (load a small data: page in Servo and draw it inside the egui window under Xvfb)
         if: runner.os == 'Linux'
         env:
           SMOKE_TEST_AUTOCLOSE: "1"
-        run: timeout 120 xvfb-run -a cargo run --locked
+        run: timeout 120 xvfb-run -a cargo run --locked -- 'data:text/html,<h1>Ready</h1>'

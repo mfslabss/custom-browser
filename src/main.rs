@@ -23,6 +23,7 @@ mod catalog;
 mod chrome;
 mod downloads;
 mod editor;
+mod fonts;
 mod frame_stats;
 mod guides;
 mod history;
@@ -39,6 +40,7 @@ mod search;
 mod start_page;
 mod store;
 mod theme;
+mod themes;
 mod usage_window;
 mod zoom;
 
@@ -60,15 +62,6 @@ use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, W
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{Window, WindowId};
-
-/// Page shown when no URL is given: plain and quiet, in the chrome's own colours. A data:
-/// URL needs no network, so CI can check it.
-const DEFAULT_PAGE: &str = "data:text/html,<!DOCTYPE html><html><head><title>Start</title>\
-<style>html{color-scheme:dark}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;\
-background:%2316161b;color:%238b8b99;font-family:system-ui,sans-serif;font-size:15px}\
-h1{margin:0 0 .4em;color:%23d4d4dc;font-weight:500;font-size:22px}</style></head>\
-<body><div style=\"text-align:center\"><h1>Ready</h1>\
-<p>Type an address or a search in the bar above.</p></div></body></html>";
 
 /// What a new tab shows.
 const NEW_TAB_PAGE: &str = "about:blank";
@@ -191,6 +184,8 @@ impl Gfx {
 
         let clear_color = theme::egui_style::clear_color(tokens, config.format.is_srgb());
         let egui_ctx = egui::Context::default();
+        let font_look = fonts::load_startup();
+        fonts::install_startup(&egui_ctx, &font_look);
         theme::egui_style::apply(&egui_ctx, tokens);
         let egui_state = egui_winit::State::new(
             egui_ctx,
@@ -491,14 +486,16 @@ impl Gfx {
                     .set_cursor_icon(input::cursor_icon(browser.active().cursor()));
             }
             // The Usage window floats over the page.
-            if usage_window.show(
+            let (style_clicked, usage_limits_changed) = usage_window.show(
                 ui.ctx(),
                 page_rect,
                 &theme.tokens,
                 browser,
-                &limits_panel.limits,
+                limits_panel,
                 editor.open,
-            ) {
+            );
+            limits_changed |= usage_limits_changed;
+            if style_clicked {
                 editor.selected = Some(editor::Element::UsageWindow);
             }
             // In edit mode, clicks on the tabs and toolbar pick a part to edit.
@@ -701,7 +698,7 @@ fn shorten(url: &str) -> String {
 /// Turn the command-line argument into a URL: a full URL, or a path to a local file.
 fn start_url() -> Result<Url, String> {
     let Some(arg) = std::env::args().nth(1) else {
-        return Url::parse(DEFAULT_PAGE).map_err(|e| format!("built-in page: {e}"));
+        return Ok(new_tab_url());
     };
     url_from_arg(&arg)
 }

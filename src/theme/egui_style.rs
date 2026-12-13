@@ -16,7 +16,8 @@ impl From<Color> for Color32 {
 
 /// Install the tokens as egui's style, for both its dark and light modes.
 pub fn apply(ctx: &egui::Context, tokens: &Tokens) {
-    let style = to_style(tokens);
+    let mut style = to_style(tokens);
+    crate::fonts::apply_to_style(&mut style);
     ctx.set_style_of(Theme::Dark, style.clone());
     ctx.set_style_of(Theme::Light, style);
 }
@@ -203,11 +204,13 @@ pub fn tab_strip_frame(t: &Tokens) -> egui::Frame {
 /// Background and text colour of one tab.
 pub fn tab_colors(t: &Tokens, selected: bool, hovered: bool) -> (Color32, Color32) {
     let c = &t.color;
-    match (selected, hovered) {
+    let (background, text): (Color32, Color32) = match (selected, hovered) {
         (true, _) => (c.tab_background_active.into(), c.tab_text_active.into()),
         (false, true) => (c.tab_background_hover.into(), c.tab_text_active.into()),
         (false, false) => (c.tab_background.into(), c.tab_text.into()),
-    }
+    };
+    // A font colour chosen in the Fonts tab wins over the theme's tab text.
+    (background, crate::fonts::text_override().unwrap_or(text))
 }
 
 /// Paint a tab's shape: rounded on top, and for the selected tab small outward curves at

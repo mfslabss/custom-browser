@@ -62,6 +62,61 @@ impl LimitsPanel {
         self.save_due
     }
 
+    /// The limits as one compact list of switches and sliders, for the Usage window, so
+    /// they can be changed right next to the live readout. Returns true if one changed.
+    pub fn compact(&mut self, ui: &mut Ui) -> bool {
+        let before = self.limits.clone();
+        let l = &mut self.limits;
+        let row = |ui: &mut Ui, on: &mut bool, label: &str, add: &mut dyn FnMut(&mut Ui)| {
+            ui.horizontal(|ui| {
+                ui.checkbox(on, label);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_enabled_ui(*on, |ui| {
+                        ui.style_mut().spacing.slider_width = 90.0;
+                        add(ui)
+                    });
+                });
+            });
+        };
+        row(ui, &mut l.limit_frame_rate, "Frame rate", &mut |ui| {
+            ui.add(Slider::new(&mut l.frame_rate, FPS_RANGE).suffix(" fps"));
+        });
+        row(ui, &mut l.limit_awake_tabs, "Awake tabs", &mut |ui| {
+            ui.add(Slider::new(&mut l.max_awake_tabs, AWAKE_TABS_RANGE));
+        });
+        row(ui, &mut l.sleep_unused_tabs, "Sleep unused", &mut |ui| {
+            ui.add(
+                Slider::new(&mut l.sleep_after_minutes, SLEEP_MINUTES_RANGE)
+                    .logarithmic(true)
+                    .suffix(" min"),
+            );
+        });
+        row(
+            ui,
+            &mut l.limit_page_script_memory,
+            "Script memory",
+            &mut |ui| {
+                ui.add(Slider::new(&mut l.page_script_memory_mb, SCRIPT_MB_RANGE).suffix(" MB"));
+            },
+        );
+        row(
+            ui,
+            &mut l.slow_down_in_background,
+            "In background",
+            &mut |ui| {
+                ui.add(
+                    Slider::new(&mut l.background_frame_rate, BACKGROUND_FPS_RANGE).suffix(" fps"),
+                );
+            },
+        );
+        ui.checkbox(&mut l.pause_when_minimized, "Pause when minimised");
+        let changed = self.limits != before;
+        if changed {
+            self.save_due = Some(Instant::now() + SAVE_DELAY);
+        }
+        changed
+    }
+
     /// Draw the panel. Returns true if a limit changed.
     pub fn panel(&mut self, ui: &mut Ui) -> bool {
         let before = self.limits.clone();
