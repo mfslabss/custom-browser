@@ -24,6 +24,7 @@ mod editor;
 mod history;
 mod input;
 mod library;
+mod limits;
 mod plugin_panel;
 mod plugins;
 mod search;
@@ -31,7 +32,7 @@ mod store;
 mod theme;
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use browser::Browser;
 use chrome::{Action, ChromeState};
@@ -98,6 +99,12 @@ struct Gfx {
     clear_color: wgpu::Color,
 }
 
+/// Side panels drawn by [`Gfx::render`] besides the theme editor.
+struct SidePanels<'a> {
+    plugins: &'a mut plugin_panel::PluginPanel,
+    limits: &'a mut limits::panel::LimitsPanel,
+}
+
 /// What happened during one call to [`Gfx::render`].
 #[derive(Default)]
 struct FrameReport {
@@ -108,6 +115,10 @@ struct FrameReport {
     actions: Vec<Action>,
     /// A token was changed in the theme editor.
     tokens_changed: bool,
+    /// A limit was changed in the Limits panel.
+    limits_changed: bool,
+    /// egui asked to draw again after this long.
+    repaint_in: Option<Duration>,
 }
 
 impl Gfx {
@@ -187,10 +198,14 @@ impl Gfx {
         library: &Library,
         theme: &mut ThemeState,
         editor: &mut Editor,
-        plugin_panel: &mut plugin_panel::PluginPanel,
+        panels: SidePanels<'_>,
         tokens_file: &str,
         chrome_state: &mut ChromeState,
     ) -> FrameReport {
+        let SidePanels {
+            plugins: plugin_panel,
+            limits: limits_panel,
+        } = panels;
         let mut report = FrameReport::default();
         let ctx = self.egui_state.egui_ctx().clone();
 
@@ -237,6 +252,8 @@ impl Gfx {
         let mut tokens_changed = false;
         chrome_state.regions.clear();
         chrome_state.editing = editor.open;
+        chrome_state.limits_open = limits_panel.open;
+        let mut limits_changed = false;
         chrome_state.editor_toggle = None;
         chrome_state.plugins_open = plugin_panel.open;
         let output = ctx.run_ui(raw_input, |ui| {
@@ -256,6 +273,21 @@ impl Gfx {
                         ui.set_style(style);
                         tokens_changed =
                             editor.panel(ui, &mut theme.tokens, tokens_file, theme.error.is_some());
+                    });
+            }
+            if limits_panel.open {
+                // Same look as the theme editor: egui's own dark style.
+                let style = egui::Style {
+                    visuals: egui::Visuals::dark(),
+                    ..egui::Style::default()
+                };
+                egui::Panel::right("limits")
+                    .frame(egui::Frame::side_top_panel(&style).inner_margin(10))
+                    .default_size(360.0)
+                    .min_size(300.0)
+                    .show(ui, |ui| {
+                        ui.set_style(style);
+                        limits_changed = limits_panel.panel(ui);
                     });
             }
             let tokens = &theme.tokens;
@@ -369,9 +401,17 @@ impl Gfx {
         });
         self.egui_state
             .handle_platform_output(&self.window, output.platform_output);
+        // When egui wants to draw again by itself (a spinner turning, the text cursor
+        // blinking). Not every frame, or the window redraws forever.
+        report.repaint_in = output
+            .viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .map(|v| v.repaint_delay)
+            .filter(|delay| *delay < Duration::from_secs(3600));
         self.text_edit_focused = ctx.text_edit_focused();
         report.actions = actions;
         report.tokens_changed = tokens_changed;
+        report.limits_changed = limits_changed;
 
         let ppp = output.pixels_per_point;
         self.page_rect = egui::Rect::from_min_max(
@@ -475,6 +515,16 @@ fn start_url() -> Result<Url, String> {
 
 struct App {
     proxy: EventLoopProxy<AppEvent>,
+    /// CPU, memory and frame-rate limits, and the panel that changes them (see [`limits`]).
+    limits_panel: limits::panel::LimitsPanel,
+    /// Reads memory and CPU use for the window title.
+    meter: limits::usage::Meter,
+    /// When to next check for tabs to put to sleep and update the usage readout.
+    limits_due: Option<Instant>,
+    /// The window is minimised or fully covered.
+    window_occluded: bool,
+    /// When egui wants the chrome drawn again (see `FrameReport::repaint_in`).
+    chrome_repaint_at: Option<Instant>,
     /// Where searches go (see [`search`]).
     search: Box<dyn search::SearchProvider>,
     url: Url,
@@ -624,6 +674,17 @@ impl App {
             }
             return;
         }
+        if action == Action::ToggleLimits {
+            self.limits_panel.toggle();
+            if !self.limits_panel.open && self.limits_panel.save_due().is_some() {
+                self.limits_panel.save();
+            }
+            self.limits_changed();
+            if let Some(gfx) = &self.gfx {
+                gfx.window.request_redraw();
+            }
+            return;
+        }
         let Some(browser) = self.browser.as_mut() else {
             return;
         };
@@ -676,6 +737,7 @@ impl App {
             }
             // Handled in `apply_library` and above.
             Action::ToggleEditor
+            | Action::ToggleLimits
             | Action::TogglePlugins
             | Action::ToggleBookmark
             | Action::ShowLibrary(_)
@@ -692,10 +754,74 @@ impl App {
             }
         }
         // Forget typed-but-not-loaded text of tabs that are gone.
-        let open: Vec<_> = browser.tabs().iter().map(|w| w.id()).collect();
+        let open: Vec<_> = browser.tabs().iter().map(browser::Tab::id).collect();
         self.chrome.drafts.retain(|id, _| open.contains(id));
         if let Some(gfx) = &self.gfx {
             gfx.window.request_redraw();
+        }
+    }
+
+    /// How often to run [`App::limits_tick`]: often enough to keep the usage readout
+    /// fresh, otherwise once a minute to put idle tabs to sleep, or never.
+    fn limits_interval(&self) -> Option<Duration> {
+        let limits = &self.limits_panel.limits;
+        if limits.show_usage_in_title || self.limits_panel.open {
+            Some(Duration::from_secs(2))
+        } else {
+            limits.sleep_after().map(|_| Duration::from_secs(60))
+        }
+    }
+
+    /// Put idle tabs to sleep and show memory and CPU use in the window title.
+    fn limits_tick(&mut self) {
+        let Some(browser) = &mut self.browser else {
+            return;
+        };
+        browser.sleep_idle_tabs();
+        let Some(gfx) = &self.gfx else { return };
+        let panel = &mut self.limits_panel;
+        if !panel.limits.show_usage_in_title && !panel.open {
+            return;
+        }
+        let Some(usage) = self.meter.read() else {
+            return;
+        };
+        let fps = match browser.pacer().fps() {
+            0 => "animations paused".to_owned(),
+            fps => format!("up to {fps} fps"),
+        };
+        let label = format!("{} · {fps}", usage.label());
+        if panel.limits.show_usage_in_title {
+            gfx.window.set_title(&format!("custom-browser · {label}"));
+        }
+        if panel.open {
+            panel.usage = Some(label);
+            gfx.window.request_redraw();
+        }
+    }
+
+    /// Use the limits just changed in the Limits panel.
+    fn limits_changed(&mut self) {
+        let limits = self.limits_panel.limits.clone();
+        if let Some(browser) = &mut self.browser {
+            browser.set_limits(&limits);
+        }
+        if !limits.show_usage_in_title
+            && let Some(gfx) = &self.gfx
+        {
+            gfx.window.set_title("custom-browser");
+        }
+        self.limits_due = self
+            .limits_interval()
+            .map(|every| Instant::now() + every.min(Duration::from_millis(100)));
+    }
+
+    /// Tell the frame clock whether the window is in front and whether it can be seen.
+    fn update_pacer(&self) {
+        if let Some(browser) = &self.browser {
+            browser
+                .pacer()
+                .set_window(self.window_focused, !self.window_occluded);
         }
     }
 
@@ -797,6 +923,7 @@ fn shortcut(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
         Key::Character(c) if command && !mods.alt_key() => match c.to_lowercase().as_str() {
             "t" => Some(Action::NewTab),
             "w" => Some(Action::CloseActiveTab),
+            "l" if mods.shift_key() => Some(Action::ToggleLimits),
             "l" => Some(Action::FocusAddressBar),
             "r" => Some(Action::Reload),
             "e" if mods.shift_key() => Some(Action::ToggleEditor),
@@ -839,6 +966,7 @@ impl ApplicationHandler<AppEvent> for App {
             wake,
             self.url.clone(),
             gfx.initial_page_size(&self.theme.tokens),
+            self.limits_panel.limits.clone(),
         ) {
             Ok(browser) => self.browser = Some(browser),
             Err(err) => return self.fail(event_loop, format!("failed to start Servo: {err}")),
@@ -846,6 +974,7 @@ impl ApplicationHandler<AppEvent> for App {
         println!("loading {}", shorten(self.url.as_str()));
         window.request_redraw();
         self.gfx = Some(gfx);
+        self.limits_due = self.limits_interval().map(|every| Instant::now() + every);
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
@@ -856,10 +985,35 @@ impl ApplicationHandler<AppEvent> for App {
             self.save_tokens();
         }
         self.library.save(Some(now));
-        let next = [self.editor.save_due(), self.library.save_due()]
+        let mut next = [self.editor.save_due(), self.library.save_due()]
             .into_iter()
             .flatten()
             .min();
+        // Redraw the chrome when egui asked to.
+        if let Some(due) = self.chrome_repaint_at {
+            if Instant::now() >= due {
+                self.chrome_repaint_at = None;
+                if let Some(gfx) = &self.gfx {
+                    gfx.window.request_redraw();
+                }
+            } else {
+                next = Some(next.map_or(due, |n| n.min(due)));
+            }
+        }
+        // Save changes from the Limits panel once they have settled.
+        match self.limits_panel.save_due() {
+            Some(due) if Instant::now() >= due => self.limits_panel.save(),
+            Some(due) => next = Some(next.map_or(due, |n| n.min(due))),
+            None => {}
+        }
+        // Now and then, put idle tabs to sleep and update the usage readout.
+        if self.limits_due.is_some_and(|due| Instant::now() >= due) {
+            self.limits_tick();
+            self.limits_due = self.limits_interval().map(|every| Instant::now() + every);
+        }
+        if let Some(due) = self.limits_due {
+            next = Some(next.map_or(due, |n| n.min(due)));
+        }
         event_loop.set_control_flow(match next {
             Some(due) => ControlFlow::WaitUntil(due),
             None => ControlFlow::Wait,
@@ -875,7 +1029,11 @@ impl ApplicationHandler<AppEvent> for App {
                         self.chrome.focus_address = false;
                     }
                     for (tab, query) in browser.take_searches() {
-                        let target = browser.tabs().iter().find(|w| w.id() == tab);
+                        let target = browser
+                            .tabs()
+                            .iter()
+                            .find(|t| t.id() == tab)
+                            .and_then(browser::Tab::webview);
                         if let (Some(webview), Some(url)) =
                             (target, self.search.results_url(&query))
                         {
@@ -959,7 +1117,10 @@ impl ApplicationHandler<AppEvent> for App {
         }
 
         let response = gfx.egui_state.on_window_event(&gfx.window, &event);
-        if response.repaint {
+        // egui says every RedrawRequested needs a repaint, which used to start the next
+        // frame straight away, so the window redrew without end (using several CPU cores
+        // even on a still page). Frames egui really wants come from `repaint_in` instead.
+        if response.repaint && !matches!(event, WindowEvent::RedrawRequested) {
             gfx.window.request_redraw();
         }
         let mut action = None;
@@ -971,6 +1132,9 @@ impl ApplicationHandler<AppEvent> for App {
                         eprintln!("theme: {err}");
                     }
                     self.editor.saved(result);
+                }
+                if self.limits_panel.save_due().is_some() {
+                    self.limits_panel.save();
                 }
                 self.library.save(None);
                 println!("close requested, exiting");
@@ -985,6 +1149,11 @@ impl ApplicationHandler<AppEvent> for App {
             WindowEvent::Focused(focused) => {
                 self.window_focused = focused;
                 self.update_page_focus();
+                self.update_pacer();
+            }
+            WindowEvent::Occluded(occluded) => {
+                self.window_occluded = occluded;
+                self.update_pacer();
             }
             WindowEvent::ModifiersChanged(mods) => self.modifiers = mods.state(),
             WindowEvent::CursorMoved { position, .. } => {
@@ -1037,16 +1206,28 @@ impl ApplicationHandler<AppEvent> for App {
                     &self.library,
                     &mut self.theme,
                     &mut self.editor,
-                    &mut self.plugin_panel,
+                    SidePanels {
+                        plugins: &mut self.plugin_panel,
+                        limits: &mut self.limits_panel,
+                    },
                     &tokens_file,
                     &mut self.chrome,
                 );
                 if report.tokens_changed {
                     gfx.apply_tokens(&self.theme.tokens);
                 }
+                let limits_changed = report.limits_changed;
+                // Chrome animations follow the frame-rate limit too.
+                self.chrome_repaint_at = report.repaint_in.map(|delay| {
+                    let frame = Duration::from_secs(1) / self.limits_panel.limits.front_fps();
+                    Instant::now() + delay.max(frame)
+                });
                 if report.presented && report.new_page_content && !self.page_drawn {
                     self.page_drawn = true;
                     println!("first Servo frame drawn in the window");
+                }
+                if limits_changed {
+                    self.limits_changed();
                 }
                 for action in report.actions {
                     self.apply(action);
@@ -1094,6 +1275,13 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
     let library = Library::load(&store::data_dir());
     println!("bookmarks and history: {}", library::data_dir_display());
 
+    let limits_path = limits::settings_path();
+    let (limits, limits_error) = limits::load(&limits_path);
+    if let Some(err) = limits_error {
+        eprintln!("limits: {err}");
+    }
+    println!("limits: {}", limits.summary());
+
     let event_loop = EventLoop::<AppEvent>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let proxy = event_loop.create_proxy();
@@ -1102,6 +1290,11 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
     });
     let mut app = App {
         proxy: event_loop.create_proxy(),
+        limits_panel: limits::panel::LimitsPanel::new(limits, limits_path),
+        meter: limits::usage::Meter::default(),
+        limits_due: None,
+        window_occluded: false,
+        chrome_repaint_at: None,
         search,
         url,
         theme: ThemeState { tokens, error },

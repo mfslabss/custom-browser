@@ -1,0 +1,16 @@
+{
+  "limit_frame_rate": true,
+  "frame_rate": 60,
+  "slow_down_in_background": true,
+  "background_frame_rate": 15,
+  "pause_when_minimized": true,
+  "limit_awake_tabs": true,
+  "max_awake_tabs": 5,
+  "sleep_unused_tabs": true,
+  "sleep_after_minutes": 15,
+  "limit_worker_threads": true,
+  "worker_threads": 2,
+  "limit_page_script_memory": false,
+  "page_script_memory_mb": 128,
+  "show_usage_in_title": true
+}
