@@ -14,6 +14,7 @@ use servo::{LoadStatus, WebView, WebViewId};
 use crate::address;
 use crate::browser::Browser;
 use crate::editor::Element;
+use crate::library::{self, Library, Section};
 use crate::theme::{self, Tokens};
 
 /// Something the person asked the browser to do.
@@ -35,6 +36,19 @@ pub enum Action {
     FocusPage,
     /// Turn the theme editor's edit mode on or off.
     ToggleEditor,
+    /// Bookmark the page in the selected tab, or remove its bookmark.
+    ToggleBookmark,
+    /// Show the bookmarks or history panel (or hide it, if it already shows that list).
+    ShowLibrary(Section),
+    CloseLibrary,
+    /// Open a saved page, in the selected tab or a new one.
+    Open {
+        url: String,
+        new_tab: bool,
+    },
+    RemoveBookmark(String),
+    RemoveHistory(String),
+    ClearHistory,
 }
 
 /// What the chrome remembers between frames.
@@ -53,6 +67,13 @@ pub struct ChromeState {
     pub regions: Vec<(Rect, Element)>,
     /// Where the Theme button is this frame.
     pub editor_toggle: Option<Rect>,
+    /// The bookmarks or history panel is open, showing this list.
+    pub library: Option<Section>,
+    /// "Clear history" was clicked and is waiting for a yes or no.
+    pub confirm_clear_history: bool,
+    /// Until when to show "this page can't be bookmarked" under the star, after a click
+    /// (or Ctrl+D) on a page that can't be saved.
+    pub star_notice_until: Option<std::time::Instant>,
 }
 
 impl ChromeState {
@@ -214,11 +235,12 @@ fn tab(
     response.on_hover_text(title);
 }
 
-/// Back, forward, reload and the address bar.
+/// Back, forward, reload, the bookmarks, history and theme buttons, and the address bar.
 pub fn toolbar(
     ui: &mut Ui,
     t: &Tokens,
     browser: &Browser,
+    library: &Library,
     state: &mut ChromeState,
     actions: &mut Vec<Action>,
 ) {
@@ -263,6 +285,30 @@ pub fn toolbar(
         if reload.clicked() {
             actions.push(Action::Reload);
         }
+        let (bookmarks_key, history_key) = if cfg!(target_os = "macos") {
+            ("Cmd+Shift+O", "Cmd+Y")
+        } else {
+            ("Ctrl+Shift+O", "Ctrl+H")
+        };
+        for (section, key) in [
+            (Section::Bookmarks, bookmarks_key),
+            (Section::History, history_key),
+        ] {
+            let button = ui
+                .add(
+                    Button::new(section.label())
+                        .selected(state.library == Some(section))
+                        .min_size(button),
+                )
+                .on_hover_text(format!(
+                    "Show your {} ({key})",
+                    section.label().to_lowercase()
+                ));
+            state.mark(button.rect, Element::NavButton);
+            if button.clicked() {
+                actions.push(Action::ShowLibrary(section));
+            }
+        }
         let theme_button = ui
             .add(
                 Button::new("Theme")
@@ -277,7 +323,7 @@ pub fn toolbar(
         if theme_button.clicked() {
             actions.push(Action::ToggleEditor);
         }
-        address_bar(ui, t, webview, state, actions);
+        address_bar(ui, t, webview, library, state, actions);
     });
 }
 
@@ -285,6 +331,7 @@ fn address_bar(
     ui: &mut Ui,
     t: &Tokens,
     webview: &WebView,
+    library: &Library,
     state: &mut ChromeState,
     actions: &mut Vec<Action>,
 ) {
@@ -303,9 +350,13 @@ fn address_bar(
 
     let height = t.size.address_bar_height - 2.0 * t.size.border_width;
     let icon = t.size.icon;
+    // Parts drawn inside the address bar (the star) are recorded in front of it.
+    let first_inside = state.regions.len();
     let frame = theme::egui_style::address_bar_frame(t, focused).show(ui, |ui| {
         ui.horizontal_centered(|ui| {
-            let width = (ui.available_width() - icon - t.spacing.item_x).max(0.0);
+            // Leave room for the loading spinner and the bookmark star.
+            let star = t.size.icon + 6.0;
+            let width = (ui.available_width() - icon - star - 2.0 * t.spacing.item_x).max(0.0);
             let output = TextEdit::singleline(&mut text)
                 .id(id)
                 .frame(egui::Frame::NONE)
@@ -354,11 +405,25 @@ fn address_bar(
                     .color(t.color.loading_indicator)
                     .paint_at(ui, spinner_rect);
             }
+            let url = webview.url();
+            let saved = url
+                .as_ref()
+                .is_some_and(|u| library.bookmarks.contains(u.as_str()));
+            library::star_button(
+                ui,
+                t,
+                saved,
+                library::can_bookmark(url.as_ref()),
+                state,
+                actions,
+            );
             spinner_rect
         })
         .inner
     });
-    state.mark(frame.response.rect, Element::AddressBar);
+    state
+        .regions
+        .insert(first_inside, (frame.response.rect, Element::AddressBar));
     if is_loading(webview) {
         state.mark(frame.inner, Element::LoadingIndicator);
     }
