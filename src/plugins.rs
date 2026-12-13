@@ -52,6 +52,8 @@ pub enum Kind {
     Backdrop,
     /// The list of note apps the Export button can send to (see `docs/note-export.md`).
     Notes,
+    /// A Windhawk mod for the window frame (see `docs/windhawk.md`).
+    Windhawk,
 }
 
 /// A search engine, in the same shape as `settings/search.json`.
@@ -86,6 +88,16 @@ pub struct Pack {
     /// For `notes` packs: the note apps to export to, see [`crate::notes::NotesPack`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<serde_json::Value>,
+    /// For `windhawk` packs: the mod's C++ source, to be installed in Windhawk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windhawk: Option<WindhawkPack>,
+}
+
+/// The text of a Windhawk mod.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WindhawkPack {
+    pub source: String,
 }
 
 impl Pack {
@@ -126,6 +138,26 @@ impl Pack {
             }
         }
         match self.kind {
+            _ if self.kind != Kind::Windhawk && self.windhawk.is_some() => {
+                return Err("only a windhawk pack can have a \"windhawk\" part".to_owned());
+            }
+            Kind::Windhawk => {
+                if self.theme.is_some()
+                    || self.search.is_some()
+                    || self.backdrop.is_some()
+                    || self.notes.is_some()
+                {
+                    return Err("a windhawk pack must only have a \"windhawk\" part".to_owned());
+                }
+                let source = &self
+                    .windhawk
+                    .as_ref()
+                    .ok_or("a windhawk pack needs a \"windhawk\" part")?
+                    .source;
+                if !source.contains("==WindhawkMod==") || !source.contains("Wh_ModInit") {
+                    return Err("windhawk: the source is not a Windhawk mod".to_owned());
+                }
+            }
             _ if self.kind != Kind::Notes && self.notes.is_some() => {
                 return Err("only a notes pack can have a \"notes\" part".to_owned());
             }
@@ -180,7 +212,7 @@ impl Pack {
         search_path: &Path,
     ) -> Result<Option<(PathBuf, String)>, String> {
         Ok(Some(match self.kind {
-            Kind::Notes => return Ok(None),
+            Kind::Notes | Kind::Windhawk => return Ok(None),
             Kind::Theme => (theme_path.to_owned(), self.theme_text()?),
             Kind::Search => {
                 let search = self.search.as_ref().ok_or("missing search part")?;
@@ -237,6 +269,7 @@ pub struct Active {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backdrop: Option<String>,
     pub notes: Option<String>,
+    pub windhawk: Option<String>,
 }
 
 impl Active {
@@ -258,9 +291,15 @@ impl Active {
     }
 
     pub fn is_active(&self, id: &str) -> bool {
-        [&self.theme, &self.search, &self.backdrop, &self.notes]
-            .iter()
-            .any(|slot| slot.as_deref() == Some(id))
+        [
+            &self.theme,
+            &self.search,
+            &self.backdrop,
+            &self.notes,
+            &self.windhawk,
+        ]
+        .iter()
+        .any(|slot| slot.as_deref() == Some(id))
     }
 
     pub fn slot(&mut self, kind: Kind) -> &mut Option<String> {
@@ -269,6 +308,7 @@ impl Active {
             Kind::Search => &mut self.search,
             Kind::Backdrop => &mut self.backdrop,
             Kind::Notes => &mut self.notes,
+            Kind::Windhawk => &mut self.windhawk,
         }
     }
 }
@@ -342,7 +382,15 @@ pub fn use_pack(
             }
             target
         }
-        None => path,
+        None => match &pack.windhawk {
+            // Windhawk mods are installed by the user in Windhawk, so only save the file.
+            Some(w) => {
+                let target = dir.join("windhawk").join(format!("{}.wh.cpp", pack.id));
+                write_file(&target, w.source.as_bytes())?;
+                target
+            }
+            None => path,
+        },
     };
     let mut active = Active::load(dir);
     *active.slot(pack.kind) = Some(pack.id);
@@ -356,7 +404,13 @@ pub fn remove(id: &str, dir: &Path) -> Result<(), String> {
     std::fs::remove_file(&path).map_err(|e| format!("cannot remove {}: {e}", path.display()))?;
     let mut active = Active::load(dir);
     if active.is_active(id) {
-        for kind in [Kind::Theme, Kind::Search, Kind::Backdrop, Kind::Notes] {
+        for kind in [
+            Kind::Theme,
+            Kind::Search,
+            Kind::Backdrop,
+            Kind::Notes,
+            Kind::Windhawk,
+        ] {
             if active.slot(kind).as_deref() == Some(id) {
                 *active.slot(kind) = None;
             }
@@ -463,7 +517,7 @@ Plugin packs (themes, search engines and note export). See docs/plugins.md.
   plugin install <id>              install a pack from the catalog
   plugin install <file or https>   check a .plugin.json and install it
   plugin update                    install newer versions from the catalog
-  plugin use <id>                  make a pack active (theme, search engine or notes)
+  plugin use <id>                  make a pack active (theme, search engine, notes or Windhawk mod)
   plugin remove <id>               delete an installed pack
 
 The catalog is set in settings/plugins.json (now: {catalog}).";
@@ -635,6 +689,7 @@ pub fn kind_name(kind: Kind) -> &'static str {
         Kind::Search => "search",
         Kind::Backdrop => "backdrop",
         Kind::Notes => "notes",
+        Kind::Windhawk => "windhawk",
     }
 }
 
@@ -661,6 +716,30 @@ mod tests {
             Pack::parse(WALLPAPER_ENGINE.as_bytes()).unwrap().kind,
             Kind::Backdrop
         );
+    }
+
+    #[test]
+    fn windhawk_pack_is_valid_and_saved_for_the_user() {
+        const WINDHAWK: &str = include_str!("../catalog/packs/windhawk-frame.plugin.json");
+        assert_eq!(
+            Pack::parse(WINDHAWK.as_bytes()).unwrap().kind,
+            Kind::Windhawk
+        );
+        // the pack carries exactly the mod file in windhawk/
+        let mod_file = include_str!("../windhawk/custom-browser-frame.wh.cpp");
+        let pack = Pack::parse(WINDHAWK.as_bytes()).unwrap();
+        assert_eq!(pack.windhawk.unwrap().source, mod_file);
+        let dir = temp_dir("windhawk");
+        install(WINDHAWK.as_bytes(), &dir).unwrap();
+        let target = use_pack(
+            "windhawk-frame",
+            &dir,
+            &dir.join("t.json"),
+            &dir.join("s.json"),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(target).unwrap(), mod_file);
+        assert!(Pack::parse(br#"{"id":"x","name":"X","version":"1","kind":"windhawk","windhawk":{"source":"hi"}}"#).is_err());
     }
 
     #[test]
