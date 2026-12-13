@@ -30,8 +30,8 @@ use crate::theme::Tokens;
 /// Environment variable that points at a different backdrop settings file.
 pub const PATH_ENV: &str = "CUSTOM_BROWSER_BACKDROP";
 /// The longest side a backdrop picture is kept at, in pixels. Bigger pictures are shrunk
-/// once when they load, which keeps memory use down (a 4K picture would be 33 MB).
-pub const MAX_SIDE: u32 = 2560;
+/// once when they load, which keeps memory use down (a 4K picture would be 33 MB; at 1920 pixels it is 15 MB).
+pub const MAX_SIDE: u32 = 1920;
 
 /// The backdrop settings file. Without [`PATH_ENV`] it sits next to the search settings,
 /// which makes it `settings/backdrop.json` unless those were moved too.
@@ -778,10 +778,10 @@ mod tests {
         let path = dir.join("big.png");
         write_png(&path, 3000, 1500);
         let picture = decode(&path, 0.0).unwrap();
-        assert_eq!(picture.size, [2560, 1280]);
-        assert_eq!(picture.rgba.len(), 2560 * 1280 * 4);
+        assert_eq!(picture.size, [1920, 960]);
+        assert_eq!(picture.rgba.len(), 1920 * 960 * 4);
         let blurred = decode(&path, 8.0).unwrap();
-        assert_eq!(blurred.size[0], 512);
+        assert_eq!(blurred.size[0], 384);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

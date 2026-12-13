@@ -280,7 +280,7 @@ to a setting", not "build it from scratch".
   Preview pictures are small, so a little **Blur** in the Theme panel makes them look
   smooth instead of blocky.
 - **Why it stays light:** the picture is found and decoded once, on a short thread, and
-  shrunk to at most 2560 pixels (blur shrinks it more). After that it is a single texture
+  shrunk to at most 1920 pixels (blur shrinks it more). After that it is a single texture
   drawn only when the window redraws anyway, so a still page still uses 0% CPU. It uses
   the `image` crate that Servo already builds, so nothing new is downloaded.
 - **Pack format:** a `backdrop` pack holds the same data as `settings/backdrop.json`:

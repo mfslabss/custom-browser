@@ -57,6 +57,10 @@ pub struct Limits {
     /// opened after the change.
     pub limit_page_script_memory: bool,
     pub page_script_memory_mb: u32,
+    /// Keep the whole browser under `browser_memory_mb`: while it is over, the tab seen
+    /// longest ago goes to sleep (never the one on screen or one playing sound or video).
+    pub limit_browser_memory: bool,
+    pub browser_memory_mb: u32,
     /// Show the browser's memory and CPU use in the window title.
     pub show_usage_in_title: bool,
 }
@@ -77,6 +81,8 @@ impl Default for Limits {
             worker_threads: 2,
             limit_page_script_memory: false,
             page_script_memory_mb: 128,
+            limit_browser_memory: false,
+            browser_memory_mb: 1500,
             show_usage_in_title: true,
         }
     }
@@ -91,6 +97,7 @@ pub const AWAKE_TABS_RANGE: std::ops::RangeInclusive<usize> = 1..=50;
 pub const SLEEP_MINUTES_RANGE: std::ops::RangeInclusive<u32> = 1..=720;
 pub const THREADS_RANGE: std::ops::RangeInclusive<u32> = 1..=32;
 pub const SCRIPT_MB_RANGE: std::ops::RangeInclusive<u32> = 16..=255;
+pub const BROWSER_MB_RANGE: std::ops::RangeInclusive<u32> = 300..=32768;
 
 impl Limits {
     fn check(&self) -> Result<(), String> {
@@ -132,6 +139,11 @@ impl Limits {
             self.page_script_memory_mb,
             &SCRIPT_MB_RANGE,
         )?;
+        r(
+            "browser_memory_mb",
+            self.browser_memory_mb,
+            &BROWSER_MB_RANGE,
+        )?;
         Ok(())
     }
 
@@ -162,6 +174,12 @@ impl Limits {
     pub fn sleep_after(&self) -> Option<Duration> {
         self.sleep_unused_tabs
             .then(|| Duration::from_secs(u64::from(self.sleep_after_minutes) * 60))
+    }
+
+    /// The most memory the whole browser may use, in bytes, if limited.
+    pub fn browser_memory_limit(&self) -> Option<u64> {
+        self.limit_browser_memory
+            .then(|| u64::from(self.browser_memory_mb) * 1024 * 1024)
     }
 
     /// Put the thread and memory limits into Servo's preferences. The thread pools are
@@ -310,6 +328,7 @@ mod tests {
         assert!(bad(r#"{"frame_rate": 1000}"#));
         assert!(bad(r#"{"max_awake_tabs": 0}"#));
         assert!(bad(r#"{"page_script_memory_mb": 300}"#));
+        assert!(bad(r#"{"browser_memory_mb": 100}"#));
         assert!(bad(r#"{"framerate": 30}"#));
         assert!(!bad(
             r#"{"background_frame_rate": 0, "limit_awake_tabs": false}"#
