@@ -23,6 +23,7 @@ mod catalog;
 mod chrome;
 mod downloads;
 mod editor;
+mod find;
 mod fonts;
 mod frame_stats;
 mod guides;
@@ -80,6 +81,7 @@ enum AppEvent {
     BackdropLoaded,
     /// The Passwords panel has news (a vault was unlocked, a page answered).
     PasswordsWake,
+    FindWake,
     /// The page was read, or a note was sent, for the Notes panel.
     NotesDone,
     /// A download has news (it started, finished, or a page load was checked).
@@ -137,6 +139,7 @@ struct SidePanels<'a> {
     notes: &'a mut notes::NotesPanel,
     downloads: &'a mut downloads::Downloads,
     usage: &'a mut usage_window::UsageWindow,
+    find: &'a mut find::FindBar,
 }
 
 /// What happened during one call to [`Gfx::render`].
@@ -255,6 +258,7 @@ impl Gfx {
             notes: notes_panel,
             downloads,
             usage: usage_window,
+            find: find_bar,
         } = panels;
         // A tab with nothing loaded shows the new-tab page instead of Servo's blank page.
         let blank = browser.is_some_and(|b| start_page::shows_for(b.active().url().as_ref()));
@@ -397,6 +401,9 @@ impl Gfx {
             chrome_state.mark_behind(toolbar.response.rect, editor::Element::Toolbar);
             chrome_area = chrome_area.union(toolbar.response.rect);
             chrome::bottom_border(ui, tokens, toolbar.response.rect, chrome_state);
+            if let Some(rect) = find_bar.show(ui, tokens, browser.map(Browser::active)) {
+                chrome_area = chrome_area.union(rect);
+            }
             if let Some(error) = &theme.error {
                 // Say what is wrong with the tokens file until it is fixed.
                 let banner = egui::Panel::top("theme-error")
@@ -757,6 +764,8 @@ struct App {
     plugin_panel: plugin_panel::PluginPanel,
     /// Saved logins (see [`passwords`]).
     passwords: passwords::panel::PasswordPanel,
+    /// The Ctrl+F find bar (see [`find`]).
+    find: find::FindBar,
     /// Export to note apps (see [`notes`]).
     notes: notes::NotesPanel,
     /// Bookmarks and history.
@@ -907,6 +916,13 @@ impl App {
 
     /// Carry out something the person asked for in the chrome or with a shortcut.
     fn apply(&mut self, action: Action) {
+        if action == Action::Find {
+            self.find.show_and_focus();
+            if let Some(gfx) = &self.gfx {
+                gfx.window.request_redraw();
+            }
+            return;
+        }
         if action == Action::TogglePasswords {
             self.passwords.toggle();
             if let Some(gfx) = &self.gfx {
@@ -1031,7 +1047,8 @@ impl App {
                 }
             }
             // Handled in `apply_library` and above.
-            Action::ToggleEditor
+            Action::Find
+            | Action::ToggleEditor
             | Action::ToggleLimits
             | Action::ToggleUsage
             | Action::TogglePlugins
@@ -1247,6 +1264,7 @@ fn shortcut(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
             "u" if mods.shift_key() => Some(Action::ToggleUsage),
             "l" => Some(Action::FocusAddressBar),
             "r" => Some(Action::Reload),
+            "f" if !mods.shift_key() => Some(Action::Find),
             "e" if mods.shift_key() => Some(Action::ToggleEditor),
             "p" if mods.shift_key() => Some(Action::TogglePlugins),
             "k" if mods.shift_key() => Some(Action::TogglePasswords),
@@ -1395,6 +1413,13 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::BackdropLoaded => {
                 if let Some(gfx) = &self.gfx
                     && self.backdrop.poll(gfx.egui_state.egui_ctx())
+                {
+                    gfx.window.request_redraw();
+                }
+            }
+            AppEvent::FindWake => {
+                if self.find.poll()
+                    && let Some(gfx) = &self.gfx
                 {
                     gfx.window.request_redraw();
                 }
@@ -1612,6 +1637,7 @@ impl ApplicationHandler<AppEvent> for App {
                         popups: &mut self.popups,
                         backdrop: &mut self.backdrop,
                         passwords: &mut self.passwords,
+                        find: &mut self.find,
                         notes: &mut self.notes,
                         downloads: &mut self.downloads,
                         usage: &mut self.usage_window,
@@ -1736,6 +1762,12 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
             let proxy = event_loop.create_proxy();
             move || {
                 let _ = proxy.send_event(AppEvent::PluginJobDone);
+            }
+        }),
+        find: find::FindBar::new({
+            let proxy = event_loop.create_proxy();
+            move || {
+                let _ = proxy.send_event(AppEvent::FindWake);
             }
         }),
         passwords: passwords::panel::PasswordPanel::new({

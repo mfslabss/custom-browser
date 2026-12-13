@@ -35,6 +35,8 @@ pub enum Action {
     NextTab,
     PreviousTab,
     FocusAddressBar,
+    /// Show the find bar (Ctrl+F).
+    Find,
     /// The page was clicked: keyboard input goes to it from now on.
     FocusPage,
     /// Turn the theme editor's edit mode on or off.
