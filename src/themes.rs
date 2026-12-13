@@ -606,6 +606,7 @@ fn write_pack(
         search: None,
         backdrop: Some(backdrop.settings.clone()),
         notes: None,
+        windhawk: None,
     };
     let bytes = serde_json::to_vec_pretty(&pack).map_err(|e| e.to_string())?;
     // Check it the same way an installed pack is checked before it is written.

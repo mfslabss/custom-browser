@@ -99,6 +99,16 @@
       "description": "Adds an Export button that sends the page or the selected text to 20 note apps: Obsidian, Notion, OneNote, Evernote, Joplin, Logseq and more.",
       "url": "packs/note-export.plugin.json",
       "sha256": "e208d4671a3dc70dcf326b446c89aa4eb3b702af653d66f1085e436e96f296c6"
+    },
+    {
+      "id": "windhawk-frame",
+      "name": "Windhawk window frame",
+      "kind": "windhawk",
+      "version": "1.0.0",
+      "author": "custom-browser",
+      "description": "Windows: a Windhawk mod that paints the browser's title bar and border in your theme's colours and can turn on the Mica backdrop. Install it in Windhawk (see docs/windhawk.md).",
+      "url": "packs/windhawk-frame.plugin.json",
+      "sha256": "71d5e91933f1b6fe198ad57778e09613c8be341abc2a0f84f59d50787fd72a42"
     }
   ],
   "planned": [
@@ -121,11 +131,6 @@
       "id": "live-wallpaper",
       "name": "Moving wallpaper backdrops",
       "description": "Plays video and web wallpapers from Wallpaper Engine or Lively behind the browser at a low frame rate, paused when the window is in the background."
-    },
-    {
-      "id": "windhawk-ui",
-      "name": "Windhawk UI integration",
-      "description": "Windows only: follows the Windows look that Windhawk mods change."
     },
     {
       "id": "linux-rice",
