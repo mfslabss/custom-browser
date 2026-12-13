@@ -182,7 +182,8 @@ impl Element {
                 ("Bottom", "color.backdrop_bottom"),
                 ("Dim", "color.backdrop_dim"),
                 ("Blur", "backdrop.blur"),
-                ("Opacity", "backdrop.chrome_opacity"),
+                ("Bar", "backdrop.chrome_opacity"),
+                ("Buttons", "backdrop.element_opacity"),
                 ("Shadow", "color.shadow"),
                 ("Softness", "size.shadow_blur"),
             ],
@@ -372,13 +373,18 @@ impl Editor {
                         return;
                     }
                     Tab::WallpaperEngine => {
-                        self.themes
-                            .wallpaper_tab(ui, Source::WallpaperEngine, backdrop, blur);
+                        changed |= self.themes.wallpaper_tab(
+                            ui,
+                            Source::WallpaperEngine,
+                            backdrop,
+                            tokens,
+                        );
                         return;
                     }
                     Tab::Lively => {
-                        self.themes
-                            .wallpaper_tab(ui, Source::Lively, backdrop, blur);
+                        changed |= self
+                            .themes
+                            .wallpaper_tab(ui, Source::Lively, backdrop, tokens);
                         return;
                     }
                     Tab::Fonts => {

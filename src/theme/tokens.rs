@@ -23,6 +23,10 @@ pub struct Tokens {
     pub font: Fonts,
     /// How the app background (see `src/backdrop.rs`) blends with the chrome.
     pub backdrop: Backdrops,
+    /// Set (never saved) on the copy of the tokens used to draw the chrome while a
+    /// background picture shows behind it, see `egui_style::over_backdrop`.
+    #[serde(skip)]
+    pub over_picture: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -304,8 +308,12 @@ impl Default for Fonts {
 #[serde(default, deny_unknown_fields)]
 pub struct Backdrops {
     /// How solid the tab strip and toolbar are over a backdrop picture: 1 hides the
-    /// picture behind them, 0 shows it fully.
+    /// picture behind them, 0 (the default) makes them fully see-through.
     pub chrome_opacity: f32,
+    /// How solid the backdrop behind each toolbar button, tab and the address bar is over
+    /// a backdrop picture (its colour is `color.widget_background`): 0 shows only the
+    /// picture, 1 is the solid widget colour.
+    pub element_opacity: f32,
     /// Softens a backdrop picture. It is applied once, when the picture loads, by keeping
     /// a smaller copy, so it costs nothing while drawing.
     pub blur: f32,
@@ -314,7 +322,8 @@ pub struct Backdrops {
 impl Default for Backdrops {
     fn default() -> Self {
         Self {
-            chrome_opacity: 0.6,
+            chrome_opacity: 0.0,
+            element_opacity: 0.5,
             blur: 0.0,
         }
     }
@@ -330,7 +339,7 @@ impl Tokens {
 
     /// Every number token with its name and allowed range (`min..=max`), for range checks
     /// now and for a visual editor later.
-    pub fn numbers(&self) -> [NumberToken; 44] {
+    pub fn numbers(&self) -> [NumberToken; 45] {
         let (s, p, r, f) = (&self.size, &self.spacing, &self.rounding, &self.font);
         let b = &self.backdrop;
         let n = |name, value, min, max| NumberToken {
@@ -415,6 +424,7 @@ impl Tokens {
             n("font.monospace", f.monospace, 4.0, 200.0),
             n("font.icon", f.icon, 4.0, 200.0),
             n("backdrop.chrome_opacity", b.chrome_opacity, 0.0, 1.0),
+            n("backdrop.element_opacity", b.element_opacity, 0.0, 1.0),
             n("backdrop.blur", b.blur, 0.0, 64.0),
         ]
     }

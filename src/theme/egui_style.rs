@@ -165,16 +165,34 @@ pub fn shadow(t: &Tokens, drop: f32, scale: f32) -> Shadow {
     }
 }
 
+/// A colour with its see-through amount scaled by `amount` (0 to 1).
+fn faded(c: Color, amount: f32) -> Color {
+    Color {
+        a: (f32::from(c.a) * amount.clamp(0.0, 1.0)).round() as u8,
+        ..c
+    }
+}
+
+/// The colour behind a toolbar button, tab or the address bar while a picture shows: the
+/// widget colour, made see-through by `backdrop.element_opacity`.
+fn element_backdrop(t: &Tokens) -> Color32 {
+    faded(t.color.widget_background, t.backdrop.element_opacity).into()
+}
+
 /// The tokens to draw the chrome with while a backdrop picture shows behind it: the tab
-/// strip and toolbar become see-through by `backdrop.chrome_opacity`, so the picture shows
-/// through them. Everything else is unchanged, so panels and text stay readable.
+/// strip and toolbar become see-through by `backdrop.chrome_opacity` (fully, by default),
+/// and each element on them (tabs, buttons, address bar) gets its own translucent backdrop
+/// of `backdrop.element_opacity`, so they stay easy to see over any picture. Everything
+/// else is unchanged, so panels and text stay readable.
 pub fn over_backdrop(t: &Tokens) -> Tokens {
     let mut t = t.clone();
-    let opacity = t.backdrop.chrome_opacity;
-    let fade = |c: &mut Color| c.a = (f32::from(c.a) * opacity).round() as u8;
-    fade(&mut t.color.tab_strip_background);
-    fade(&mut t.color.toolbar_background);
-    fade(&mut t.color.tab_background_active);
+    t.over_picture = true;
+    let (chrome, element) = (t.backdrop.chrome_opacity, t.backdrop.element_opacity);
+    t.color.tab_strip_background = faded(t.color.tab_strip_background, chrome);
+    t.color.toolbar_background = faded(t.color.toolbar_background, chrome);
+    t.color.tab_background = faded(t.color.widget_background, element);
+    t.color.tab_background_active =
+        faded(t.color.tab_background_active, chrome.max(element + 0.25));
     t
 }
 
@@ -261,10 +279,15 @@ pub fn icon_button_fill(t: &Tokens, hover: f32, pressed: bool, selected: bool) -
     if pressed {
         return c.widget_background_active.into();
     }
-    let rest = if selected {
-        Color32::from(c.accent).gamma_multiply(0.18)
+    let base = if t.over_picture {
+        element_backdrop(t)
     } else {
         Color32::TRANSPARENT
+    };
+    let rest = if selected {
+        lerp_color(base, Color32::from(c.accent).gamma_multiply(0.18), 0.6)
+    } else {
+        base
     };
     lerp_color(rest, c.widget_background_hover.into(), hover)
 }
@@ -322,8 +345,19 @@ pub fn address_bar_frame(t: &Tokens, focused: bool) -> egui::Frame {
     } else {
         Shadow::NONE
     };
+    let fill = if t.over_picture && !focused {
+        // Over a picture the bar gets its own translucent backdrop, a little more solid
+        // than the buttons because you read text in it.
+        faded(
+            t.color.input_background,
+            (t.backdrop.element_opacity + 0.2).min(1.0),
+        )
+        .into()
+    } else {
+        Color32::from(t.color.input_background)
+    };
     egui::Frame::new()
-        .fill(t.color.input_background.into())
+        .fill(fill)
         .stroke(Stroke::new(t.size.border_width, Color32::from(border)))
         .corner_radius(radius(t.rounding.address_bar))
         .shadow(glow)
