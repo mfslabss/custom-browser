@@ -39,98 +39,108 @@ pub enum Element {
 impl Element {
     pub fn label(self) -> &'static str {
         match self {
-            Self::TabStrip => "Tab strip",
+            Self::TabStrip => "Tabs",
             Self::Tab => "Tab",
-            Self::SelectedTab => "Selected tab",
-            Self::NewTabButton => "New tab button",
-            Self::CloseTabButton => "Close tab button",
-            Self::NavButton => "Toolbar button",
+            Self::SelectedTab => "Active",
+            Self::NewTabButton => "New",
+            Self::CloseTabButton => "Close",
+            Self::NavButton => "Button",
             Self::Toolbar => "Toolbar",
-            Self::ToolbarBorder => "Line under the toolbar",
-            Self::AddressBar => "Address bar",
-            Self::LoadingIndicator => "Loading spinner",
-            Self::MessageStrip => "Message strip",
+            Self::ToolbarBorder => "Divider",
+            Self::AddressBar => "Address",
+            Self::LoadingIndicator => "Spinner",
+            Self::MessageStrip => "Message",
         }
     }
 
-    /// The tokens that style this part, most noticeable first.
-    pub fn tokens(self) -> &'static [&'static str] {
+    /// The tokens that style this part, most noticeable first, each with a one-word name
+    /// for the editor panel. The token ids (as in `tokens.json`) never change.
+    pub fn tokens(self) -> &'static [(&'static str, &'static str)] {
         match self {
             Self::TabStrip => &[
-                "color.tab_strip_background",
-                "size.tab_strip_height",
-                "spacing.tab_gap",
-                "spacing.toolbar_padding_x",
-                "spacing.toolbar_padding_y",
+                ("Background", "color.tab_strip_background"),
+                ("Height", "size.tab_strip_height"),
+                ("Gap", "spacing.tab_gap"),
+                ("Horizontal", "spacing.toolbar_padding_x"),
+                ("Vertical", "spacing.toolbar_padding_y"),
             ],
             Self::Tab => &[
-                "color.tab_background",
-                "color.tab_text",
-                "color.tab_background_hover",
-                "color.tab_text_active",
-                "rounding.tab",
-                "spacing.tab_padding_x",
-                "size.tab_max_width",
-                "size.tab_min_width",
-                "font.body",
+                ("Background", "color.tab_background"),
+                ("Text", "color.tab_text"),
+                ("Hover", "color.tab_background_hover"),
+                ("Emphasis", "color.tab_text_active"),
+                ("Corners", "rounding.tab"),
+                ("Padding", "spacing.tab_padding_x"),
+                ("Widest", "size.tab_max_width"),
+                ("Narrowest", "size.tab_min_width"),
+                ("Font", "font.body"),
             ],
             Self::SelectedTab => &[
-                "color.tab_background_active",
-                "color.tab_text_active",
-                "rounding.tab",
-                "spacing.tab_padding_x",
-                "size.tab_max_width",
-                "size.tab_min_width",
-                "font.body",
+                ("Background", "color.tab_background_active"),
+                ("Text", "color.tab_text_active"),
+                ("Corners", "rounding.tab"),
+                ("Padding", "spacing.tab_padding_x"),
+                ("Widest", "size.tab_max_width"),
+                ("Narrowest", "size.tab_min_width"),
+                ("Font", "font.body"),
             ],
             Self::NewTabButton | Self::CloseTabButton => &[
-                "color.text",
-                "color.widget_background_hover",
-                "color.widget_border_hover",
-                "color.widget_background_active",
-                "color.text_strong",
-                "rounding.widget",
-                "size.nav_button",
-                "font.button",
+                ("Icon", "color.text"),
+                ("Hover", "color.widget_background_hover"),
+                ("Outline", "color.widget_border_hover"),
+                ("Pressed", "color.widget_background_active"),
+                ("Emphasis", "color.text_strong"),
+                ("Corners", "rounding.widget"),
+                ("Size", "size.nav_button"),
+                ("Font", "font.button"),
             ],
             Self::NavButton => &[
-                "color.widget_background",
-                "color.text",
-                "color.widget_border",
-                "color.widget_background_hover",
-                "color.widget_border_hover",
-                "color.text_strong",
-                "color.widget_background_active",
-                "color.accent",
-                "rounding.widget",
-                "size.nav_button",
-                "font.icon",
-                "spacing.item_x",
+                ("Background", "color.widget_background"),
+                ("Icon", "color.text"),
+                ("Border", "color.widget_border"),
+                ("Hover", "color.widget_background_hover"),
+                ("Outline", "color.widget_border_hover"),
+                ("Emphasis", "color.text_strong"),
+                ("Pressed", "color.widget_background_active"),
+                ("Accent", "color.accent"),
+                ("Corners", "rounding.widget"),
+                ("Size", "size.nav_button"),
+                ("Font", "font.icon"),
+                ("Spacing", "spacing.item_x"),
             ],
             Self::Toolbar => &[
-                "color.toolbar_background",
-                "size.toolbar_height",
-                "spacing.toolbar_padding_x",
-                "spacing.toolbar_padding_y",
-                "spacing.item_x",
-                "rounding.toolbar",
+                ("Background", "color.toolbar_background"),
+                ("Height", "size.toolbar_height"),
+                ("Horizontal", "spacing.toolbar_padding_x"),
+                ("Vertical", "spacing.toolbar_padding_y"),
+                ("Spacing", "spacing.item_x"),
+                ("Corners", "rounding.toolbar"),
             ],
-            Self::ToolbarBorder => &["color.toolbar_border", "size.border_width"],
+            Self::ToolbarBorder => &[
+                ("Color", "color.toolbar_border"),
+                ("Thickness", "size.border_width"),
+            ],
             Self::AddressBar => &[
-                "color.input_background",
-                "color.text",
-                "color.text_weak",
-                "color.address_bar_border",
-                "color.address_bar_border_focus",
-                "color.selection",
-                "rounding.address_bar",
-                "size.address_bar_height",
-                "spacing.address_bar_padding_x",
-                "size.border_width",
-                "font.body",
+                ("Background", "color.input_background"),
+                ("Text", "color.text"),
+                ("Hint", "color.text_weak"),
+                ("Border", "color.address_bar_border"),
+                ("Focus", "color.address_bar_border_focus"),
+                ("Selection", "color.selection"),
+                ("Corners", "rounding.address_bar"),
+                ("Height", "size.address_bar_height"),
+                ("Padding", "spacing.address_bar_padding_x"),
+                ("Thickness", "size.border_width"),
+                ("Font", "font.body"),
             ],
-            Self::LoadingIndicator => &["color.loading_indicator", "size.icon"],
-            Self::MessageStrip => &["color.panel_background", "color.error", "font.body"],
+            Self::LoadingIndicator => {
+                &[("Color", "color.loading_indicator"), ("Size", "size.icon")]
+            }
+            Self::MessageStrip => &[
+                ("Background", "color.panel_background"),
+                ("Error", "color.error"),
+                ("Font", "font.body"),
+            ],
         }
     }
 }
@@ -247,7 +257,7 @@ impl Editor {
     ) -> bool {
         let mut changed = false;
         ui.horizontal(|ui| {
-            ui.heading("Theme editor");
+            ui.heading("Theme");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.button("Done").clicked() {
                     self.toggle();
@@ -292,12 +302,17 @@ impl Editor {
                     None => ui.weak(format!("Saves to {file_name}")),
                 };
                 ui.add_space(4.0);
-                egui::CollapsingHeader::new("All tokens")
+                egui::CollapsingHeader::new("Everything")
                     .id_salt("all-tokens")
                     .show(ui, |ui| {
                         let names = Tokens::names();
-                        let names: Vec<&str> = names.iter().map(String::as_str).collect();
-                        changed |= self.token_rows(ui, "all", tokens, &names);
+                        let labels: Vec<String> = names.iter().map(|n| plain_name(n)).collect();
+                        let rows: Vec<(&str, &str)> = labels
+                            .iter()
+                            .map(String::as_str)
+                            .zip(names.iter().map(String::as_str))
+                            .collect();
+                        changed |= self.token_rows(ui, "all", tokens, &rows);
                     });
             });
         if changed {
@@ -306,18 +321,25 @@ impl Editor {
         changed
     }
 
-    /// One row per token: its name and a control to change its value.
-    fn token_rows(&mut self, ui: &mut Ui, salt: &str, tokens: &mut Tokens, names: &[&str]) -> bool {
+    /// One row per token: a short name and a control to change its value. `rows` pairs the
+    /// name shown with the token id; hovering the name shows the id.
+    fn token_rows(
+        &mut self,
+        ui: &mut Ui,
+        salt: &str,
+        tokens: &mut Tokens,
+        rows: &[(&str, &str)],
+    ) -> bool {
         let mut changed = false;
         egui::Grid::new(salt)
             .num_columns(2)
             .spacing([8.0, 6.0])
             .show(ui, |ui| {
-                for &name in names {
+                for &(label, name) in rows {
                     let Some(value) = tokens.get(name) else {
                         continue;
                     };
-                    ui.label(name).on_hover_text(name);
+                    ui.label(label).on_hover_text(name);
                     let new_value = match value {
                         TokenValue::Color(color) => self.color_control(ui, name, color),
                         TokenValue::Number(number) => {
@@ -375,6 +397,20 @@ impl Editor {
     }
 }
 
+/// A token id as plain words for the "Everything" list: `color.tab_text_active` becomes
+/// "Tab text active".
+fn plain_name(id: &str) -> String {
+    let words = id
+        .split_once('.')
+        .map_or(id, |(_, token)| token)
+        .replace('_', " ");
+    let mut chars = words.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
 /// A number you can drag sideways or click and type, kept within the token's range.
 fn number_control(
     ui: &mut Ui,
@@ -391,4 +427,41 @@ fn number_control(
     // Keep the file tidy: one decimal place is plenty for points.
     let v = (v * 10.0).round() / 10.0;
     (response.changed() && v != value).then_some(TokenValue::Number(v))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::Tokens;
+
+    const ALL: [Element; 11] = [
+        Element::TabStrip,
+        Element::Tab,
+        Element::SelectedTab,
+        Element::NewTabButton,
+        Element::CloseTabButton,
+        Element::NavButton,
+        Element::Toolbar,
+        Element::ToolbarBorder,
+        Element::AddressBar,
+        Element::LoadingIndicator,
+        Element::MessageStrip,
+    ];
+
+    /// Every part's names are single words, not repeated within the part, and every token
+    /// id it lists exists.
+    #[test]
+    fn element_names_are_one_word_and_tokens_exist() {
+        let tokens = Tokens::default();
+        for element in ALL {
+            assert!(!element.label().contains(' '), "{:?}", element);
+            let mut seen = std::collections::HashSet::new();
+            for &(label, id) in element.tokens() {
+                assert!(!label.contains(' '), "{label}");
+                assert!(seen.insert(label), "{label} twice in {element:?}");
+                assert!(tokens.get(id).is_some(), "{id} is not a token");
+            }
+        }
+        assert_eq!(plain_name("color.tab_text_active"), "Tab text active");
+    }
 }
