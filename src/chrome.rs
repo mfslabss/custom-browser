@@ -38,6 +38,8 @@ pub enum Action {
     ToggleEditor,
     /// Show or hide the Limits panel.
     ToggleLimits,
+    /// Open or close the Plugins panel.
+    TogglePlugins,
     /// Bookmark the page in the selected tab, or remove its bookmark.
     ToggleBookmark,
     /// Show the bookmarks or history panel (or hide it, if it already shows that list).
@@ -64,6 +66,8 @@ pub struct ChromeState {
     pub submit_address: bool,
     /// The theme editor is in edit mode (the toolbar's Theme button shows as pressed).
     pub editing: bool,
+    /// The Plugins panel is open (its toolbar button shows as pressed).
+    pub plugins_open: bool,
     /// Every part of the chrome drawn this frame and where, back to front, so the theme
     /// editor can tell what was clicked.
     pub regions: Vec<(Rect, Element)>,
@@ -352,6 +356,11 @@ pub fn toolbar(
         if limits_button.clicked() {
             actions.push(Action::ToggleLimits);
         }
+        actions.extend(crate::plugin_panel::toolbar_button(
+            ui,
+            t,
+            state.plugins_open,
+        ));
         address_bar(ui, t, webview, library, state, actions);
     });
 }

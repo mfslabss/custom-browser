@@ -1,0 +1,86 @@
+{
+  "packs": [
+    {
+      "id": "midnight",
+      "name": "Midnight",
+      "kind": "theme",
+      "version": "1.0.0",
+      "author": "custom-browser",
+      "description": "A near-black theme with a purple accent and rounder corners.",
+      "url": "packs/midnight.plugin.json",
+      "sha256": "4b641d7b3d7f03f7cc4a84ca64d358d66d6f341be229c0c6b4748d257c7ce971"
+    },
+    {
+      "id": "daylight",
+      "name": "Daylight",
+      "kind": "theme",
+      "version": "1.0.0",
+      "author": "custom-browser",
+      "description": "A light theme with soft greys and a blue accent.",
+      "url": "packs/daylight.plugin.json",
+      "sha256": "06a193abcd60973517d71a16274c8b89290d828da73485716a26833bfe9acf20"
+    },
+    {
+      "id": "brave-search",
+      "name": "Brave Search",
+      "kind": "search",
+      "version": "1.0.0",
+      "author": "custom-browser",
+      "description": "Search with Brave Search instead of DuckDuckGo.",
+      "url": "packs/brave-search.plugin.json",
+      "sha256": "052a63c19e0ce96494e1e21232851edf6df3cb541ec9f91b3944c100aeb43108"
+    },
+    {
+      "id": "startpage",
+      "name": "Startpage",
+      "kind": "search",
+      "version": "1.0.0",
+      "author": "custom-browser",
+      "description": "Search with Startpage, which shows Google results without tracking you.",
+      "url": "packs/startpage.plugin.json",
+      "sha256": "707cfd646cda18e99bc0ea7b69efa5b47f83dd079ecdef1b0b62023a3bc4782c"
+    }
+  ],
+  "planned": [
+    {
+      "id": "adblock",
+      "name": "Ad blocker",
+      "description": "Blocks ads using EasyList-style filter lists. Planned first."
+    },
+    {
+      "id": "tracker-blocker",
+      "name": "Tracker blocker",
+      "description": "Blocks trackers using EasyPrivacy-style lists. Planned with the ad blocker."
+    },
+    {
+      "id": "devtools",
+      "name": "Developer tools",
+      "description": "Turns on Servo's built-in devtools so Firefox's debugger can inspect pages."
+    },
+    {
+      "id": "live-backdrop",
+      "name": "Wallpaper Engine and Lively backdrop",
+      "description": "Windows only: lets your animated desktop wallpaper show through the browser."
+    },
+    {
+      "id": "windhawk-ui",
+      "name": "Windhawk UI integration",
+      "description": "Windows only: follows the Windows look that Windhawk mods change."
+    },
+    {
+      "id": "linux-rice",
+      "name": "Linux ricing integrator",
+      "description": "Linux only: matches the browser's colours to your desktop theme (pywal, GTK, Hyprland and others)."
+    },
+    {
+      "id": "vpn",
+      "name": "VPN",
+      "description": "Sends the browser's traffic through a WireGuard tunnel or proxy you provide."
+    },
+    {
+      "id": "ai-agent",
+      "name": "AI agent",
+      "description": "Lets an AI model you choose read and act on pages, only when you ask."
+    }
+  ]
+}

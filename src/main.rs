@@ -18,12 +18,14 @@
 mod address;
 mod bookmarks;
 mod browser;
+mod catalog;
 mod chrome;
 mod editor;
 mod history;
 mod input;
 mod library;
 mod limits;
+mod plugin_panel;
 mod plugins;
 mod search;
 mod store;
@@ -69,6 +71,8 @@ enum AppEvent {
     /// The tokens file changed on disk.
     /// Boxed because a full set of tokens is much bigger than the other events.
     TokensReloaded(Box<theme::watch::Reload>),
+    /// A job started from the Plugins panel finished.
+    PluginJobDone,
 }
 
 /// The tokens in use, and a problem with the tokens file to show in the toolbar, if any.
@@ -93,6 +97,12 @@ struct Gfx {
     /// A text field in the chrome (the address bar) has the keyboard.
     text_edit_focused: bool,
     clear_color: wgpu::Color,
+}
+
+/// Side panels drawn by [`Gfx::render`] besides the theme editor.
+struct SidePanels<'a> {
+    plugins: &'a mut plugin_panel::PluginPanel,
+    limits: &'a mut limits::panel::LimitsPanel,
 }
 
 /// What happened during one call to [`Gfx::render`].
@@ -188,10 +198,14 @@ impl Gfx {
         library: &Library,
         theme: &mut ThemeState,
         editor: &mut Editor,
+        panels: SidePanels<'_>,
         tokens_file: &str,
         chrome_state: &mut ChromeState,
-        limits_panel: &mut limits::panel::LimitsPanel,
     ) -> FrameReport {
+        let SidePanels {
+            plugins: plugin_panel,
+            limits: limits_panel,
+        } = panels;
         let mut report = FrameReport::default();
         let ctx = self.egui_state.egui_ctx().clone();
 
@@ -241,6 +255,7 @@ impl Gfx {
         chrome_state.limits_open = limits_panel.open;
         let mut limits_changed = false;
         chrome_state.editor_toggle = None;
+        chrome_state.plugins_open = plugin_panel.open;
         let output = ctx.run_ui(raw_input, |ui| {
             if editor.open {
                 // The editor keeps egui's own dark look rather than the tokens, so it stays
@@ -276,6 +291,7 @@ impl Gfx {
                     });
             }
             let tokens = &theme.tokens;
+            plugin_panel.show(ui, tokens);
             let mut chrome_area = egui::Rect::NOTHING;
             if let Some(browser) = browser {
                 let tabs = egui::Panel::top("tabs")
@@ -516,6 +532,7 @@ struct App {
     /// Where the tokens file is, for saving edits from the theme editor.
     tokens_path: std::path::PathBuf,
     editor: Editor,
+    plugin_panel: plugin_panel::PluginPanel,
     /// Bookmarks and history.
     library: Library,
     gfx: Option<Gfx>,
@@ -637,6 +654,13 @@ impl App {
 
     /// Carry out something the person asked for in the chrome or with a shortcut.
     fn apply(&mut self, action: Action) {
+        if action == Action::TogglePlugins {
+            self.plugin_panel.toggle();
+            if let Some(gfx) = &self.gfx {
+                gfx.window.request_redraw();
+            }
+            return;
+        }
         let Some(action) = self.apply_library(action) else {
             return;
         };
@@ -714,6 +738,7 @@ impl App {
             // Handled in `apply_library` and above.
             Action::ToggleEditor
             | Action::ToggleLimits
+            | Action::TogglePlugins
             | Action::ToggleBookmark
             | Action::ShowLibrary(_)
             | Action::CloseLibrary
@@ -902,6 +927,7 @@ fn shortcut(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
             "l" => Some(Action::FocusAddressBar),
             "r" => Some(Action::Reload),
             "e" if mods.shift_key() => Some(Action::ToggleEditor),
+            "p" if mods.shift_key() => Some(Action::TogglePlugins),
             "d" if !mods.shift_key() => Some(Action::ToggleBookmark),
             "o" if mods.shift_key() => Some(Action::ShowLibrary(Section::Bookmarks)),
             // Cmd+H hides the app on a Mac, so history is Cmd+Y there, as in Safari.
@@ -1017,6 +1043,19 @@ impl ApplicationHandler<AppEvent> for App {
                     }
                 }
                 self.record_history();
+            }
+            AppEvent::PluginJobDone => {
+                if self.plugin_panel.poll() {
+                    let (search, error) = search::load(&search::settings_path());
+                    if let Some(err) = error {
+                        eprintln!("search: {err}");
+                    }
+                    println!("search: {}", search.name());
+                    self.search = search;
+                }
+                if let Some(gfx) = &self.gfx {
+                    gfx.window.request_redraw();
+                }
             }
             // Edits from the theme editor that are not saved yet win over the file; the
             // save that follows brings the file up to date.
@@ -1167,9 +1206,12 @@ impl ApplicationHandler<AppEvent> for App {
                     &self.library,
                     &mut self.theme,
                     &mut self.editor,
+                    SidePanels {
+                        plugins: &mut self.plugin_panel,
+                        limits: &mut self.limits_panel,
+                    },
                     &tokens_file,
                     &mut self.chrome,
-                    &mut self.limits_panel,
                 );
                 if report.tokens_changed {
                     gfx.apply_tokens(&self.theme.tokens);
@@ -1258,6 +1300,12 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
         theme: ThemeState { tokens, error },
         tokens_path,
         editor: Editor::default(),
+        plugin_panel: plugin_panel::PluginPanel::new({
+            let proxy = event_loop.create_proxy();
+            move || {
+                let _ = proxy.send_event(AppEvent::PluginJobDone);
+            }
+        }),
         library,
         gfx: None,
         browser: None,
