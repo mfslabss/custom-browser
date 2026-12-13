@@ -12,5 +12,7 @@
   "worker_threads": 2,
   "limit_page_script_memory": false,
   "page_script_memory_mb": 128,
+  "limit_browser_memory": false,
+  "browser_memory_mb": 1500,
   "show_usage_in_title": true
 }
