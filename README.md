@@ -103,3 +103,16 @@ Put any search engine's address there, with `{query}` where the search words go,
 restart the browser. For example `https://www.startpage.com/do/search?q={query}`. If the
 file has a mistake, the browser says so in the terminal and uses DuckDuckGo. To use a
 different file, set the `CUSTOM_BROWSER_SEARCH` environment variable to its path.
+
+## License
+
+This project's own code is under the [MIT License](LICENSE): you can use, copy, change and
+share it, as long as you keep the copyright and license notice.
+
+It is built on [Servo](https://servo.org), which is under the
+[Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/), and on other crates with
+their own licenses (mostly MIT or Apache-2.0). Using Servo as a library does not change this
+project's license. If you share a built copy of the browser, you also need to include the
+license notices of Servo and the other crates, and tell people where to get Servo's source
+code (for example, its page on crates.io or GitHub). If you change Servo's own files, those
+changes stay under the MPL and must be shared too.
