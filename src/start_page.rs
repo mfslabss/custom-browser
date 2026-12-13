@@ -21,7 +21,15 @@ pub fn shows_for(url: Option<&url::Url>) -> bool {
 }
 
 /// Draw the page into `rect` (the area where web pages go).
-pub fn show(ui: &mut Ui, t: &Tokens, library: &Library, actions: &mut Vec<Action>) {
+/// `on_picture` is true when a background picture shows behind the page; the content then
+/// sits on a see-through card so it stays readable.
+pub fn show(
+    ui: &mut Ui,
+    t: &Tokens,
+    library: &Library,
+    on_picture: bool,
+    actions: &mut Vec<Action>,
+) {
     let area = ui.max_rect();
     let width = (area.width() - 64.0).clamp(240.0, 760.0);
     let column = Rect::from_min_size(
@@ -33,8 +41,13 @@ pub fn show(ui: &mut Ui, t: &Tokens, library: &Library, actions: &mut Vec<Action
     );
     let column = column.intersect(area);
     let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(column));
-    // Everything sits on one soft, see-through card, so the text stays readable on any
-    // background picture.
+    if !on_picture {
+        // Plain colours behind: no card needed.
+        ui.add_space(28.0);
+        contents(&mut ui, t, library, actions);
+        return;
+    }
+    // Over a picture, everything sits on one see-through card, so the text stays readable.
     egui::Frame::new()
         .fill(Color32::from(t.color.panel_background).gamma_multiply(0.78))
         .stroke(Stroke::new(
@@ -54,7 +67,7 @@ fn contents(ui: &mut Ui, t: &Tokens, library: &Library, actions: &mut Vec<Action
     ui.vertical_centered(|ui| {
         ui.label(
             RichText::new("New tab")
-                .size(t.font.heading * 1.8)
+                .size(t.font.heading * 1.6)
                 .color(t.color.text_strong)
                 .strong(),
         );

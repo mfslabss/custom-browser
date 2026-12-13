@@ -3,7 +3,7 @@
   "name": "Porcelain",
   "version": "1.0.0",
   "author": "custom-browser",
-  "description": "A refined light look: warm whites, soft shadows and a deep blue accent.",
+  "description": "A clean light look: warm whites, flat surfaces and a deep blue accent.",
   "kind": "theme",
   "theme": {
     "base": "light",

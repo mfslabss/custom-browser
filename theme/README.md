@@ -66,7 +66,7 @@ Web pages are not editable this way yet; the editor covers the browser's own con
 | size | `nav_button` | Back, forward, reload, new-tab and close-tab buttons |
 | size | `address_bar_height` | Height of the address bar |
 | size | `library_panel_width` | Width of the bookmarks and history panel |
-| size | `shadow_blur` | How far soft shadows spread; `0` turns them off |
+| size | `shadow_blur` | How far soft shadows spread. `0` (the default) turns off all the soft effects: shadows, the address bar's glow and curved tab corners. The Polished plugin pack turns them on |
 | spacing | `item_x`, `item_y` | Gap between neighbouring items |
 | spacing | `toolbar_padding_x`, `toolbar_padding_y` | Space inside the toolbar's edges |
 | spacing | `button_padding_x`, `button_padding_y` | Space around a button's label |

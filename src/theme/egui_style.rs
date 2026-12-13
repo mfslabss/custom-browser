@@ -143,6 +143,12 @@ pub fn to_style(t: &Tokens) -> Style {
     style
 }
 
+/// Whether the soft effects are on: shadows, the address bar's focus glow and curved
+/// folder-style tabs. `size.shadow_blur` 0 (the plain default look) turns them all off.
+pub fn effects(t: &Tokens) -> bool {
+    t.size.shadow_blur > 0.0
+}
+
 /// A soft shadow from the `shadow` colour and `shadow_blur` size, dropped `drop` points down.
 /// `scale` widens it for bigger things such as floating windows.
 pub fn shadow(t: &Tokens, drop: f32, scale: f32) -> Shadow {
@@ -218,7 +224,8 @@ pub fn paint_tab(
     }
     painter.rect_filled(rect, tab_corners(t), fill);
     let r = t.rounding.tab.min(rect.height() / 2.0).min(12.0);
-    if !flare || r < 1.0 {
+    // The curves are one of the soft effects that `size.shadow_blur` 0 turns off.
+    if !flare || r < 1.0 || t.size.shadow_blur <= 0.0 {
         return;
     }
     // Each curve is a fan of triangles from the bottom corner, filling the space between

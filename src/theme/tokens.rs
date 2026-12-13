@@ -91,39 +91,39 @@ pub struct Colors {
 impl Default for Colors {
     fn default() -> Self {
         Self {
-            window_background: Color::rgb(0x11, 0x13, 0x18),
-            toolbar_background: Color::rgb(0x1b, 0x1e, 0x26),
-            toolbar_border: Color::rgb(0x2a, 0x2e, 0x39),
-            panel_background: Color::rgb(0x17, 0x1a, 0x21),
-            text: Color::rgb(0xd9, 0xdc, 0xe3),
-            text_strong: Color::rgb(0xf5, 0xf7, 0xfa),
-            text_weak: Color::rgb(0x8a, 0x90, 0xa0),
-            accent: Color::rgb(0x8a, 0xb4, 0xff),
-            selection: Color::rgba(0x8a, 0xb4, 0xff, 0x48),
-            hyperlink: Color::rgb(0x8a, 0xb4, 0xff),
-            warning: Color::rgb(0xf5, 0xb7, 0x59),
-            error: Color::rgb(0xff, 0x7b, 0x7b),
-            widget_background: Color::rgb(0x25, 0x29, 0x33),
-            widget_background_hover: Color::rgb(0x2c, 0x31, 0x3d),
-            widget_background_active: Color::rgb(0x36, 0x3c, 0x4a),
-            widget_border: Color::rgba(0, 0, 0, 0),
-            widget_border_hover: Color::rgb(0x3a, 0x40, 0x50),
-            input_background: Color::rgb(0x12, 0x14, 0x1a),
-            address_bar_border: Color::rgb(0x2a, 0x2e, 0x39),
-            address_bar_border_focus: Color::rgb(0x8a, 0xb4, 0xff),
-            tab_strip_background: Color::rgb(0x11, 0x13, 0x18),
-            tab_background: Color::rgba(0, 0, 0, 0),
-            tab_background_hover: Color::rgb(0x1f, 0x23, 0x2c),
-            tab_background_active: Color::rgb(0x1b, 0x1e, 0x26),
-            tab_text: Color::rgb(0x8a, 0x90, 0xa0),
-            tab_text_active: Color::rgb(0xf5, 0xf7, 0xfa),
-            loading_indicator: Color::rgb(0x8a, 0xb4, 0xff),
-            bookmark_star: Color::rgb(0xff, 0xc8, 0x57),
-            list_row_hover: Color::rgb(0x23, 0x27, 0x31),
-            backdrop_top: Color::rgb(0x14, 0x17, 0x20),
-            backdrop_bottom: Color::rgb(0x1e, 0x1b, 0x2b),
-            backdrop_dim: Color::rgba(0x0b, 0x0d, 0x12, 0x80),
-            shadow: Color::rgba(0, 0, 0, 0x70),
+            window_background: Color::rgb(0x1c, 0x1c, 0x1e),
+            toolbar_background: Color::rgb(0x24, 0x24, 0x27),
+            toolbar_border: Color::rgb(0x30, 0x30, 0x34),
+            panel_background: Color::rgb(0x20, 0x20, 0x23),
+            text: Color::rgb(0xdc, 0xdc, 0xdf),
+            text_strong: Color::rgb(0xf4, 0xf4, 0xf5),
+            text_weak: Color::rgb(0x8e, 0x8e, 0x94),
+            accent: Color::rgb(0x7a, 0xa2, 0xe8),
+            selection: Color::rgba(0x7a, 0xa2, 0xe8, 0x48),
+            hyperlink: Color::rgb(0x7a, 0xa2, 0xe8),
+            warning: Color::rgb(0xe8, 0xb0, 0x5a),
+            error: Color::rgb(0xf0, 0x70, 0x70),
+            widget_background: Color::rgb(0x2e, 0x2e, 0x32),
+            widget_background_hover: Color::rgb(0x37, 0x37, 0x3c),
+            widget_background_active: Color::rgb(0x42, 0x42, 0x48),
+            widget_border: Color::rgba(0x00, 0x00, 0x00, 0x00),
+            widget_border_hover: Color::rgb(0x48, 0x48, 0x4e),
+            input_background: Color::rgb(0x18, 0x18, 0x1a),
+            address_bar_border: Color::rgb(0x30, 0x30, 0x34),
+            address_bar_border_focus: Color::rgb(0x7a, 0xa2, 0xe8),
+            tab_strip_background: Color::rgb(0x1c, 0x1c, 0x1e),
+            tab_background: Color::rgba(0x00, 0x00, 0x00, 0x00),
+            tab_background_hover: Color::rgb(0x26, 0x26, 0x29),
+            tab_background_active: Color::rgb(0x24, 0x24, 0x27),
+            tab_text: Color::rgb(0x8e, 0x8e, 0x94),
+            tab_text_active: Color::rgb(0xf4, 0xf4, 0xf5),
+            loading_indicator: Color::rgb(0x7a, 0xa2, 0xe8),
+            bookmark_star: Color::rgb(0xf0, 0xc0, 0x50),
+            list_row_hover: Color::rgb(0x2a, 0x2a, 0x2e),
+            backdrop_top: Color::rgb(0x1c, 0x1c, 0x1e),
+            backdrop_bottom: Color::rgb(0x1c, 0x1c, 0x1e),
+            backdrop_dim: Color::rgba(0x1c, 0x1c, 0x1e, 0x99),
+            shadow: Color::rgba(0x00, 0x00, 0x00, 0x50),
         }
     }
 }
@@ -158,17 +158,17 @@ pub struct Sizes {
 impl Default for Sizes {
     fn default() -> Self {
         Self {
-            toolbar_height: 46.0,
+            toolbar_height: 42.0,
             border_width: 1.0,
             widget_min_height: 24.0,
-            icon: 16.0,
-            tab_strip_height: 38.0,
-            tab_max_width: 240.0,
+            icon: 15.0,
+            tab_strip_height: 34.0,
+            tab_max_width: 220.0,
             tab_min_width: 72.0,
-            nav_button: 32.0,
-            address_bar_height: 32.0,
+            nav_button: 30.0,
+            address_bar_height: 30.0,
             library_panel_width: 320.0,
-            shadow_blur: 16.0,
+            shadow_blur: 0.0,
         }
     }
 }
@@ -205,18 +205,18 @@ pub struct Spacings {
 impl Default for Spacings {
     fn default() -> Self {
         Self {
-            item_x: 6.0,
+            item_x: 4.0,
             item_y: 6.0,
-            toolbar_padding_x: 10.0,
-            toolbar_padding_y: 7.0,
+            toolbar_padding_x: 8.0,
+            toolbar_padding_y: 6.0,
             button_padding_x: 8.0,
             button_padding_y: 4.0,
             menu_padding: 8.0,
             window_padding: 12.0,
             indent: 18.0,
-            tab_gap: 2.0,
-            tab_padding_x: 12.0,
-            address_bar_padding_x: 14.0,
+            tab_gap: 1.0,
+            tab_padding_x: 10.0,
+            address_bar_padding_x: 12.0,
             list_row_padding_x: 10.0,
             list_row_padding_y: 7.0,
         }
@@ -241,12 +241,12 @@ impl Default for Roundings {
     fn default() -> Self {
         Self {
             toolbar: 0.0,
-            widget: 8.0,
-            menu: 10.0,
-            window: 12.0,
-            tab: 10.0,
-            address_bar: 16.0,
-            list_row: 8.0,
+            widget: 4.0,
+            menu: 6.0,
+            window: 6.0,
+            tab: 6.0,
+            address_bar: 6.0,
+            list_row: 4.0,
         }
     }
 }
@@ -270,9 +270,9 @@ impl Default for Fonts {
             body: 14.0,
             small: 12.0,
             button: 14.0,
-            heading: 20.0,
+            heading: 18.0,
             monospace: 13.0,
-            icon: 18.0,
+            icon: 16.0,
         }
     }
 }
@@ -292,7 +292,7 @@ pub struct Backdrops {
 impl Default for Backdrops {
     fn default() -> Self {
         Self {
-            chrome_opacity: 0.82,
+            chrome_opacity: 0.9,
             blur: 0.0,
         }
     }

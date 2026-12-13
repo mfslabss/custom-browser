@@ -146,9 +146,10 @@ when the catalog has a newer version, and **Remove** deletes a pack (the look an
 engine it set stay until you pick another). The bottom of the panel lists the plugins
 that are planned but not built yet.
 
-**Looks to start from.** The catalog has two refined presets: **Graphite** (the dark
-look the browser comes with; use it to get back to the default) and **Porcelain** (a
-light look). Midnight and Daylight are there too.
+**Looks to start from.** The browser comes with a plain, clean dark look. The catalog
+has **Graphite** (that same plain look, to get back to the default), **Porcelain** (a
+clean light look), **Polished** (the fancier look: rounder corners, soft shadows, a
+gradient background and curved tabs), and Midnight and Daylight.
 
 **From the command line** (PowerShell or Command Prompt, in the `custom-browser` folder):
 

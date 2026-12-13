@@ -251,8 +251,9 @@ fn tab(
     } else {
         text_color
     };
-    // Other tabs float a little above the toolbar; the selected one joins it.
-    let shape = if selected {
+    // With effects on, other tabs float a little above the toolbar; the selected one
+    // joins it.
+    let shape = if selected || !theme::egui_style::effects(t) {
         rect
     } else {
         Rect::from_min_max(rect.min, pos2(rect.max.x, rect.max.y - 4.0))

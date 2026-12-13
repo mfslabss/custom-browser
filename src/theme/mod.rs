@@ -181,10 +181,10 @@ mod tests {
     #[test]
     fn style_builds_from_defaults() {
         let style = egui_style::to_style(&Tokens::default());
-        assert_eq!(style.spacing.item_spacing, egui::vec2(6.0, 6.0));
+        assert_eq!(style.spacing.item_spacing, egui::vec2(4.0, 6.0));
         assert_eq!(
             style.visuals.panel_fill,
-            egui::Color32::from_rgb(0x17, 0x1a, 0x21)
+            egui::Color32::from_rgb(0x20, 0x20, 0x23)
         );
     }
 }

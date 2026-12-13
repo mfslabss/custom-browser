@@ -56,13 +56,13 @@ use winit::window::{Window, WindowId};
 
 /// Page shown when no URL is given. A data: URL needs no network, so CI can check it.
 const DEFAULT_PAGE: &str = "data:text/html,<!DOCTYPE html><html><head><title>Hello from Servo</title>\
-<style>body{font-family:sans-serif;margin:0;padding:2em;background:linear-gradient(135deg,%23fde68a,%23f472b6);min-height:100vh}\
-h1{color:%231e1b4b}</style></head><body><h1>Hello from Servo</h1>\
+<style>body{font-family:sans-serif;margin:0;padding:2em;background:%23f6f6f7;color:%23222;min-height:100vh}\
+h1{color:%23111;font-weight:600}</style></head><body><h1>Hello from Servo</h1>\
 <p>This page is laid out and painted by Servo, then shown inside the egui window.</p>\
 <ul><li>HTML and CSS by Servo</li><li>Chrome by egui</li><li>Window by winit</li></ul>\
 <p>Type an address or a search in the bar above and press Enter. Try <a href=\"https://servo.org/\">servo.org</a>.</p>\
-<form action=\"http://search.invalid/\"><input name=\"q\" placeholder=\"Search the web\" style=\"font-size:1.1em;padding:.4em\">\
- <button style=\"font-size:1.1em;padding:.4em\">Search</button></form></body></html>";
+<form action=\"http://search.invalid/\"><input name=\"q\" placeholder=\"Search the web, then press Enter\" \
+style=\"font-size:1.1em;padding:.4em;width:20em\"></form></body></html>";
 
 /// What a new tab shows.
 const NEW_TAB_PAGE: &str = "about:blank";
@@ -395,7 +395,13 @@ impl Gfx {
                     match page_texture {
                         _ if blank => {
                             chrome_state.mark_behind(page_rect, editor::Element::Backdrop);
-                            start_page::show(ui, tokens, library, &mut actions);
+                            start_page::show(
+                                ui,
+                                tokens,
+                                library,
+                                backdrop.has_picture(),
+                                &mut actions,
+                            );
                         }
                         Some((id, size)) => {
                             // Show the frame at 1:1 device pixels, anchored top-left, so a

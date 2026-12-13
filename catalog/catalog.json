@@ -6,9 +6,9 @@
       "kind": "theme",
       "version": "1.0.0",
       "author": "custom-browser",
-      "description": "The refined dark look the browser comes with. Use it to go back to the default after trying another theme.",
+      "description": "The plain, clean dark look the browser comes with. Use it to go back to the default after trying another theme.",
       "url": "packs/graphite.plugin.json",
-      "sha256": "9c9cb83118abd86b77185081455f609eebd7432556eb73ed1a228b5b219a046d"
+      "sha256": "d393db4ba92c58e9e49c89bc100d3c4b56895c54269d11a0b7bf11f81249ed0a"
     },
     {
       "id": "porcelain",
@@ -16,9 +16,19 @@
       "kind": "theme",
       "version": "1.0.0",
       "author": "custom-browser",
-      "description": "A refined light look: warm whites, soft shadows and a deep blue accent.",
+      "description": "A clean light look: warm whites, flat surfaces and a deep blue accent.",
       "url": "packs/porcelain.plugin.json",
-      "sha256": "a812da42fbd9effeacade87deb6b3b4ef9af8fbd424c498d2336aa7aeaad13ed"
+      "sha256": "e97ffd1d9f696b01f1701b71c1f492a7a3a787de15bd36a1709b49a2f6373622"
+    },
+    {
+      "id": "polished",
+      "name": "Polished",
+      "kind": "theme",
+      "version": "1.0.0",
+      "author": "custom-browser",
+      "description": "The fancier look: blue-tinted dark colours, rounder corners, soft shadows, a gradient background and curved folder-style tabs.",
+      "url": "packs/polished.plugin.json",
+      "sha256": "e38e0cbd298da4150ec9a483670fa0fcaa472c65a52f4effc838f6305a5b2cf8"
     },
     {
       "id": "midnight",
