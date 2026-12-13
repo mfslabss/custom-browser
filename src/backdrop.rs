@@ -60,6 +60,18 @@ pub enum Source {
     Lively,
 }
 
+/// How a picture is sized to the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Fit {
+    /// The whole picture shows, centred, over a darker stretched copy of itself that fills
+    /// the rest of the window. Nothing is cropped.
+    #[default]
+    Fit,
+    /// The picture fills the window and the parts that stick out are cropped.
+    Fill,
+}
+
 /// The contents of `settings/backdrop.json`, and the `backdrop` part of a backdrop pack.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -76,6 +88,13 @@ pub struct Settings {
     /// `project.json`, or of its Lively folder). Empty means whatever is picked in the app.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub item: String,
+    /// Whole picture (`"fit"`, the default) or cropped to fill (`"fill"`).
+    #[serde(skip_serializing_if = "is_default_fit")]
+    pub fit: Fit,
+}
+
+fn is_default_fit(fit: &Fit) -> bool {
+    *fit == Fit::default()
 }
 
 fn is_default_size(size: &u32) -> bool {
@@ -89,6 +108,7 @@ impl Default for Settings {
             source: Source::None,
             image: String::new(),
             item: String::new(),
+            fit: Fit::default(),
         }
     }
 }
@@ -245,6 +265,14 @@ impl Backdrop {
         }
     }
 
+    /// Change only how the picture is sized; nothing is loaded again.
+    pub fn set_fit(&mut self, fit: Fit) {
+        self.settings.fit = fit;
+        if let Err(e) = self.settings.save(&self.path) {
+            eprintln!("backdrop: {e}");
+        }
+    }
+
     /// Use new settings (from the theme editor or a dropped picture): save them and load.
     pub fn set(&mut self, settings: Settings, blur: f32) {
         if let Err(e) = settings.save(&self.path) {
@@ -352,25 +380,62 @@ impl Backdrop {
         if let Some(video) = &mut self.video
             && let Some(texture) = video.texture(ctx)
         {
-            painter.image(
+            paint_picture(
+                &painter,
                 texture.id(),
+                texture.resolution_vec2(),
                 rect,
-                cover_uv(texture.resolution_vec2(), rect.size()),
-                egui::Color32::WHITE,
+                self.settings.fit,
             );
             painter.rect_filled(rect, 0.0, egui::Color32::from(t.color.backdrop_dim));
             return;
         }
         if let Some(texture) = &self.texture {
-            painter.image(
+            paint_picture(
+                &painter,
                 texture.id(),
+                texture.resolution_vec2(),
                 rect,
-                cover_uv(texture.resolution_vec2(), rect.size()),
-                egui::Color32::WHITE,
+                self.settings.fit,
             );
             painter.rect_filled(rect, 0.0, egui::Color32::from(t.color.backdrop_dim));
         }
     }
+}
+
+/// Draw a picture into `rect` the way `fit` says. In fit mode the whole picture sits in the
+/// middle over a darker stretched copy of itself, so the window is still filled.
+fn paint_picture(
+    painter: &egui::Painter,
+    texture: egui::TextureId,
+    picture: egui::Vec2,
+    rect: egui::Rect,
+    fit: Fit,
+) {
+    painter.image(
+        texture,
+        rect,
+        cover_uv(picture, rect.size()),
+        if fit == Fit::Fit {
+            egui::Color32::from_gray(110)
+        } else {
+            egui::Color32::WHITE
+        },
+    );
+    if fit == Fit::Fit {
+        painter.image(
+            texture,
+            contain_rect(picture, rect),
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+    }
+}
+
+/// The biggest rectangle with the picture's shape that fits inside `area`, centred.
+fn contain_rect(picture: egui::Vec2, area: egui::Rect) -> egui::Rect {
+    let scale = (area.width() / picture.x.max(1.0)).min(area.height() / picture.y.max(1.0));
+    egui::Rect::from_center_size(area.center(), picture * scale)
 }
 
 /// The part of a picture to show so it fills `area` without being squashed: the middle
@@ -1175,6 +1240,20 @@ mod tests {
         image::RgbaImage::from_pixel(w, h, image::Rgba([10, 20, 30, 255]))
             .save(path)
             .unwrap();
+    }
+
+    #[test]
+    fn fit_shows_the_whole_picture_centred() {
+        let area = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 100.0));
+        let square = contain_rect(egui::vec2(50.0, 50.0), area);
+        assert_eq!(square.size(), egui::vec2(100.0, 100.0));
+        assert_eq!(square.center(), area.center());
+        let wide = contain_rect(egui::vec2(400.0, 100.0), area);
+        assert_eq!(wide.size(), egui::vec2(200.0, 50.0));
+        assert_eq!(Settings::parse("{}").unwrap().fit, Fit::Fit);
+        let fill = Settings::parse(r#"{"fit":"fill"}"#).unwrap();
+        assert_eq!(fill.fit, Fit::Fill);
+        assert!(fill.to_file_text().contains("fill"));
     }
 
     #[test]

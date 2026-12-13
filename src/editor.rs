@@ -529,6 +529,7 @@ pub fn dropped_picture(backdrop: &mut Backdrop, path: &std::path::Path, blur: f3
             image: path.display().to_string(),
             item: String::new(),
             max_size: backdrop.settings.max_size,
+            ..Default::default()
         },
         blur,
     );

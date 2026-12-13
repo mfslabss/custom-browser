@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use egui::{RichText, Ui};
 
-use crate::backdrop::{self, Backdrop, Settings, Source, Wallpaper};
+use crate::backdrop::{self, Backdrop, Fit, Settings, Source, Wallpaper};
 use crate::plugins::{self, Active, Kind, Pack};
 use crate::theme::Tokens;
 
@@ -390,6 +390,7 @@ impl Themes {
             }
         });
         ui.weak("Or drop a picture file onto the window while this panel is open.");
+        fit_row(ui, backdrop);
         background_status(ui, backdrop, blur);
     }
 
@@ -438,6 +439,7 @@ impl Themes {
                 look_again = true;
             }
         });
+        fit_row(ui, backdrop);
         background_status(ui, backdrop, blur);
         ui.separator();
         ui.label(RichText::new("Looks").strong());
@@ -511,12 +513,34 @@ impl Themes {
                     image: String::new(),
                     item,
                     max_size: backdrop.settings.max_size,
+                    fit: backdrop.settings.fit,
                 },
                 blur,
             );
         }
         tokens_changed
     }
+}
+
+/// Whole picture or cropped to fill the window.
+fn fit_row(ui: &mut Ui, backdrop: &mut Backdrop) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Size");
+        for (fit, label, help) in [
+            (Fit::Fit, "Fit", "Show the whole picture, centred; the rest of the window shows a darker, stretched copy."),
+            (Fit::Fill, "Fill", "Fill the window and crop what sticks out."),
+        ] {
+            let on = backdrop.settings.fit == fit;
+            if ui
+                .add(egui::Button::new(label).selected(on))
+                .on_hover_text(help)
+                .clicked()
+                && !on
+            {
+                backdrop.set_fit(fit);
+            }
+        }
+    });
 }
 
 /// What the background is doing: loading, a note, or a problem.

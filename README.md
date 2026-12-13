@@ -1,7 +1,9 @@
 # custom-browser
 
-A small web browser built on the [Servo](https://servo.org) engine, with its toolbar drawn
+A (hopefully) small web browser built on the [Servo](https://servo.org) engine, with its toolbar drawn
 by egui.
+
+for people who care about looks over all, and some more
 
 ## Run it
 
