@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use egui::{RichText, Slider, Ui};
 
 use super::{
-    AWAKE_TABS_RANGE, BACKGROUND_FPS_RANGE, FPS_RANGE, Limits, SCRIPT_MB_RANGE,
+    AWAKE_TABS_RANGE, BACKGROUND_FPS_RANGE, BROWSER_MB_RANGE, FPS_RANGE, Limits, SCRIPT_MB_RANGE,
     SLEEP_MINUTES_RANGE, THREADS_RANGE,
 };
 
@@ -229,6 +229,22 @@ impl LimitsPanel {
                 slider(ui, limits.limit_page_script_memory, |ui| {
                     ui.add(
                         Slider::new(&mut limits.page_script_memory_mb, SCRIPT_MB_RANGE)
+                            .suffix(" MB"),
+                    )
+                });
+
+                switch(
+                    ui,
+                    &mut limits.limit_browser_memory,
+                    "Limit the whole browser's memory",
+                    "While the browser uses more than this, the tab you looked at longest ago \
+                     goes to sleep (never the one on screen or one playing sound or video). \
+                     Checked every few seconds.",
+                );
+                slider(ui, limits.limit_browser_memory, |ui| {
+                    ui.add(
+                        Slider::new(&mut limits.browser_memory_mb, BROWSER_MB_RANGE)
+                            .logarithmic(true)
                             .suffix(" MB"),
                     )
                 });

@@ -49,6 +49,14 @@ pub fn tabs_to_sleep(
     asleep
 }
 
+/// The one tab to put to sleep to bring the browser's memory down, if any: the awake tab
+/// seen longest ago that is not on screen and not playing sound or video.
+pub fn tab_to_sleep_for_memory(tabs: &[TabState]) -> Option<usize> {
+    (0..tabs.len())
+        .filter(|&i| tabs[i].awake && !tabs[i].selected && !tabs[i].playing)
+        .min_by_key(|&i| tabs[i].last_seen)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -73,6 +81,19 @@ mod tests {
             Vec::<usize>::new()
         );
         assert_eq!(tabs_to_sleep(&tabs, now, None, None), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn memory_sleeps_the_oldest_allowed_tab_only() {
+        let now = Instant::now();
+        let mut tabs = vec![tab(now, 50), tab(now, 90), tab(now, 30), tab(now, 0)];
+        tabs[3].selected = true;
+        tabs[1].playing = true;
+        assert_eq!(tab_to_sleep_for_memory(&tabs), Some(0));
+        tabs[0].awake = false;
+        assert_eq!(tab_to_sleep_for_memory(&tabs), Some(2));
+        tabs[2].awake = false;
+        assert_eq!(tab_to_sleep_for_memory(&tabs), None);
     }
 
     #[test]

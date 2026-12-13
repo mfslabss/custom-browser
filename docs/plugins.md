@@ -259,10 +259,15 @@ to a setting", not "build it from scratch".
   Picture (a file of your own, or drop a picture onto the window), Wallpaper Engine or
   Lively, and set the dimming, blur and how see-through the toolbar is.
 - **How it finds your wallpaper:**
-  - *Wallpaper Engine* (Steam): reads `steamapps/common/wallpaper_engine/config.json` in
-    your Steam folders (including extra libraries listed in `libraryfolders.vdf`), takes
-    the wallpaper picked for the first monitor, and reads that wallpaper's
-    `project.json`.
+  - *Wallpaper Engine* (Steam): finds Steam (Windows registry, usual folders, every drive
+    letter, or the folder in the `CUSTOM_BROWSER_STEAM` environment variable), including
+    extra libraries listed in `libraryfolders.vdf`. It reads `config.json` in Wallpaper
+    Engine's folder and takes the wallpaper picked for the monitor you last used. That
+    entry names the wallpaper's *main file* (`scene.pkg`, an `.mp4`, ...), not its
+    `project.json`; the browser reads the `project.json` in the same folder. Playlists
+    use their first item.
+  - If it cannot find the picture it says why (in the Theme panel, in the Plugins panel
+    after **Use**, and in the console). `cargo run -- backdrop check` prints every step.
   - *Lively*: reads `WallpaperLayout.json` in `%LOCALAPPDATA%\Lively Wallpaper` (or the
     Microsoft Store version's folder), then that wallpaper's `LivelyInfo.json`.
   - Wallpapers are looked up when the browser starts, when you click **Use**, and when you
@@ -280,7 +285,7 @@ to a setting", not "build it from scratch".
   Preview pictures are small, so a little **Blur** in the Theme panel makes them look
   smooth instead of blocky.
 - **Why it stays light:** the picture is found and decoded once, on a short thread, and
-  shrunk to at most 2560 pixels (blur shrinks it more). After that it is a single texture
+  shrunk to at most 1920 pixels (blur shrinks it more). After that it is a single texture
   drawn only when the window redraws anyway, so a still page still uses 0% CPU. It uses
   the `image` crate that Servo already builds, so nothing new is downloaded.
 - **Pack format:** a `backdrop` pack holds the same data as `settings/backdrop.json`:

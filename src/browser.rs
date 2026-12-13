@@ -600,6 +600,30 @@ impl Browser {
         }
     }
 
+    /// The browser is over its memory limit: put the tab seen longest ago to sleep. Never the
+    /// tab on screen or one playing sound or video. Returns false when no tab can sleep.
+    pub fn sleep_one_tab_for_memory(&mut self) -> bool {
+        let playing = self.delegate.playing.borrow().clone();
+        let states: Vec<_> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| limits::sleep::TabState {
+                awake: !tab.is_asleep(),
+                selected: i == self.active,
+                playing: playing.contains(&tab.id),
+                last_seen: tab.last_seen,
+            })
+            .collect();
+        match limits::sleep::tab_to_sleep_for_memory(&states) {
+            Some(index) => {
+                self.put_to_sleep(index);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Use new limits from now on. Worker threads keep their number until a restart.
     pub fn set_limits(&mut self, limits: &Limits) {
         self.limits = limits.clone();

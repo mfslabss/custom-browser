@@ -1,7 +1,7 @@
 {
   "id": "daylight",
   "name": "Daylight",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "custom-browser",
   "description": "A light theme with soft greys and a blue accent.",
   "kind": "theme",
@@ -32,7 +32,7 @@
       "loading_indicator": "#2f6fed",
       "backdrop_top": "#f4f4f6",
       "backdrop_bottom": "#e6e9f2",
-      "backdrop_dim": "#f4f4f666",
+      "backdrop_dim": "#f4f4f640",
       "list_row_hover": "#ececf0",
       "shadow": "#00000026",
       "widget_border_hover": "#c8c8d0",

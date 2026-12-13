@@ -69,6 +69,11 @@ libc = "0.2.191"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
 
+# Sound and video. Needs GStreamer installed (see docs/sound.md); build with
+# `cargo run --features media`. Off by default until Windows packaging is proven.
+[features]
+media = ["servo/media-gstreamer"]
+
 # Plain `cargo run` builds without optimisation, and an unoptimised Servo paints pages
 # many times slower. Optimise the dependencies (Servo, egui, wgpu...) even in dev builds;
 # our own code is still built unoptimised, so it stays quick to rebuild.

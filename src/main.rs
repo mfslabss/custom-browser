@@ -740,6 +740,9 @@ struct App {
     usage_window: usage_window::UsageWindow,
     /// When to next check for tabs to put to sleep and update the usage readout.
     limits_due: Option<Instant>,
+    /// After a tab was put to sleep for memory, wait until then before the next one, so the
+    /// memory it freed has time to show in the reading.
+    memory_sleep_after: Option<Instant>,
     /// The window is minimised or fully covered.
     window_occluded: bool,
     /// When egui wants the chrome drawn again (see `FrameReport::repaint_in`).
@@ -1064,6 +1067,8 @@ impl App {
         let limits = &self.limits_panel.limits;
         if limits.show_usage_in_title || self.limits_panel.open || self.usage_window.open {
             Some(Duration::from_secs(2))
+        } else if limits.limit_browser_memory {
+            Some(Duration::from_secs(5))
         } else {
             limits.sleep_after().map(|_| Duration::from_secs(60))
         }
@@ -1077,10 +1082,23 @@ impl App {
         browser.sleep_idle_tabs();
         let Some(gfx) = &self.gfx else { return };
         let panel = &mut self.limits_panel;
-        if !panel.limits.show_usage_in_title && !panel.open && !self.usage_window.open {
+        let memory_limit = panel.limits.browser_memory_limit();
+        if !panel.limits.show_usage_in_title
+            && !panel.open
+            && !self.usage_window.open
+            && memory_limit.is_none()
+        {
             return;
         }
         let usage = self.meter.read();
+        if let (Some(limit), Some(usage)) = (memory_limit, usage)
+            && usage.memory_bytes > limit
+            && self.memory_sleep_after.is_none_or(|t| Instant::now() >= t)
+            && browser.sleep_one_tab_for_memory()
+        {
+            self.memory_sleep_after = Some(Instant::now() + Duration::from_secs(10));
+            gfx.window.request_redraw();
+        }
         if self.usage_window.open {
             self.usage_window.tick(usage, browser);
             gfx.window.request_redraw();
@@ -1706,6 +1724,7 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
         meter: limits::usage::Meter::default(),
         usage_window: usage_window::UsageWindow::default(),
         limits_due: None,
+        memory_sleep_after: None,
         window_occluded: false,
         chrome_repaint_at: None,
         search,
