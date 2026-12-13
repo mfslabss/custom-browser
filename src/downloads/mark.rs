@@ -8,7 +8,9 @@ use std::path::Path;
 
 use url::Url;
 
-/// Addresses with a password in them are never written down.
+/// Addresses with a password in them are never written down. (macOS's quarantine flag
+/// holds no address, so it is unused there outside tests.)
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn clean(url: &Url) -> String {
     let mut url = url.clone();
     let _ = url.set_username("");
