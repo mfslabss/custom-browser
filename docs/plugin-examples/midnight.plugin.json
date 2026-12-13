@@ -1,0 +1,28 @@
+{
+  "id": "midnight",
+  "name": "Midnight",
+  "version": "1.0.0",
+  "author": "custom-browser",
+  "description": "A near-black theme with a purple accent and rounder corners.",
+  "kind": "theme",
+  "theme": {
+    "base": "dark",
+    "color": {
+      "window_background": "#0b0b10",
+      "toolbar_background": "#121218",
+      "toolbar_border": "#26263a",
+      "panel_background": "#0f0f15",
+      "accent": "#a78bfa",
+      "selection": "#a78bfa55",
+      "hyperlink": "#c4b5fd",
+      "widget_background": "#1c1c27",
+      "widget_background_hover": "#2a2a3a",
+      "widget_background_active": "#3a3a52",
+      "input_background": "#16161f"
+    },
+    "rounding": {
+      "widget": 8,
+      "toolbar": 0
+    }
+  }
+}
