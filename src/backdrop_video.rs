@@ -1,8 +1,8 @@
 //! A looping, muted video as the app background (Wallpaper Engine video wallpapers).
 //! Only built with the `media` feature, so the normal build stays light.
 //!
-//! GStreamer decodes the file and shrinks it to a small size at a low frame rate
-//! ([`WIDTH`], [`FPS`]), and the newest frame is handed to egui as a texture. Nothing runs
+//! GStreamer decodes the file and shrinks it to the chosen resolution at a low frame rate
+//! (the Resolution setting, [`FPS`]), and the newest frame is handed to egui as a texture. Nothing runs
 //! unless a video wallpaper is chosen, and dropping the [`Player`] stops everything.
 
 use std::path::Path;
@@ -13,9 +13,6 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;
 
-/// Frame width in pixels. Small on purpose: a 960x540 frame is 2 MB, and the picture is
-/// stretched over the window anyway (the `backdrop.blur` token makes it smaller still).
-const WIDTH: i32 = 960;
 /// Frames per second shown. Every frame redraws the window, so low is light.
 const FPS: i32 = 24;
 
@@ -36,12 +33,18 @@ impl Player {
     pub fn start(
         file: &Path,
         blur: f32,
+        max_size: u32,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Self, String> {
         gst::init().map_err(|e| format!("GStreamer did not start: {e}"))?;
         let uri = url::Url::from_file_path(file)
             .map_err(|()| format!("{} is not a usable file path", file.display()))?;
-        let width = ((WIDTH as f32) / (1.0 + blur / 2.0)).max(160.0) as i32;
+        let top = if max_size == 0 {
+            crate::backdrop::VIDEO_ORIGINAL
+        } else {
+            max_size
+        };
+        let width = ((top as f32) / (1.0 + blur / 2.0)).max(160.0) as i32;
         let sink_bin = gst::parse::bin_from_description(
             &format!(
                 "videoconvert ! videoscale ! videorate ! \
@@ -133,6 +136,17 @@ impl Player {
             stop,
             texture: None,
         })
+    }
+
+    /// Pause (window hidden or minimised) or resume. A paused pipeline decodes nothing and
+    /// sends no frames, so the window is not redrawn.
+    pub fn set_paused(&self, paused: bool) {
+        let state = if paused {
+            gst::State::Paused
+        } else {
+            gst::State::Playing
+        };
+        let _ = self.pipeline.set_state(state);
     }
 
     /// A frame has arrived that has not been drawn yet.
