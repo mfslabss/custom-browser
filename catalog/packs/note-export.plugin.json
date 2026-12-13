@@ -1,0 +1,150 @@
+{
+  "id": "note-export",
+  "name": "Note export",
+  "version": "1.0.0",
+  "author": "custom-browser",
+  "description": "Adds an Export button that sends the page or the selected text to 20 note apps.",
+  "kind": "notes",
+  "notes": {
+    "targets": [
+      {
+        "id": "markdown-folder",
+        "name": "Markdown folder",
+        "method": "folder",
+        "help": "Saves a .md file into any folder. Works with Typora and Zettlr, and Joplin, Bear, UpNote and Standard Notes can import these files."
+      },
+      {
+        "id": "obsidian",
+        "name": "Obsidian",
+        "method": "url",
+        "url": "obsidian://new?vault={vault}&name={title}&content={body}",
+        "help": "Opens Obsidian with a new note. Or use Markdown folder with your vault folder."
+      },
+      {
+        "id": "logseq",
+        "name": "Logseq",
+        "method": "folder",
+        "help": "Pick the \"pages\" folder inside your Logseq graph folder. Logseq shows the page after re-indexing or on its own after a moment."
+      },
+      {
+        "id": "notion",
+        "name": "Notion",
+        "method": "notion",
+        "help": "Makes a new page under a page you choose. Needs an integration token, and that page shared with the integration (see docs/note-export.md)."
+      },
+      {
+        "id": "onenote",
+        "name": "Microsoft OneNote",
+        "method": "email",
+        "to": "me@onenote.com",
+        "help": "Emails the note to OneNote. Turn on your sending address once at onenote.com/EmailToOneNote."
+      },
+      {
+        "id": "evernote",
+        "name": "Evernote",
+        "method": "email",
+        "help": "Emails the note to your Evernote address (Settings > Email notes; paid plans only)."
+      },
+      {
+        "id": "joplin",
+        "name": "Joplin",
+        "method": "joplin",
+        "help": "Turn on the Web Clipper service in Joplin (Tools > Options > Web Clipper) and paste its token here. Joplin must be open."
+      },
+      {
+        "id": "apple-notes",
+        "name": "Apple Notes",
+        "method": "apple-notes",
+        "help": "Mac only. macOS asks once to let the browser control Notes."
+      },
+      {
+        "id": "bear",
+        "name": "Bear",
+        "method": "url",
+        "url": "bear://x-callback-url/create?text={markdown}",
+        "apple_only": true,
+        "help": "Mac, iPhone and iPad only. Opens Bear with a new note."
+      },
+      {
+        "id": "upnote",
+        "name": "UpNote",
+        "method": "url",
+        "url": "upnote://x-callback-url/note/new?title={title}&text={body}&markdown=true",
+        "help": "Opens UpNote with a new note."
+      },
+      {
+        "id": "craft",
+        "name": "Craft",
+        "method": "url",
+        "url": "craftdocs://createdocument?spaceId={spaceId}&title={title}&content={body}&folderId=",
+        "help": "Opens Craft with a new document. Get the space ID from any document's Copy Deeplink."
+      },
+      {
+        "id": "anytype",
+        "name": "Anytype",
+        "method": "anytype",
+        "help": "Uses Anytype's local API. Make a key in Anytype (Settings > API Keys); Anytype must be open."
+      },
+      {
+        "id": "capacities",
+        "name": "Capacities",
+        "method": "capacities",
+        "help": "Saves the page as a weblink with your note. Uses the Capacities API (beta, Pro plan); token in Settings > Capacities API."
+      },
+      {
+        "id": "roam",
+        "name": "Roam Research",
+        "method": "clipboard",
+        "help": "Copies the note; paste it into a Roam page. Roam keeps the headings and links."
+      },
+      {
+        "id": "google-keep",
+        "name": "Google Keep",
+        "method": "clipboard",
+        "help": "Copies the note; paste it into a new Keep note. Keep has no API for personal accounts."
+      },
+      {
+        "id": "samsung-notes",
+        "name": "Samsung Notes",
+        "method": "clipboard",
+        "help": "Copies the note; paste it into Samsung Notes. It has no API or app link."
+      },
+      {
+        "id": "simplenote",
+        "name": "Simplenote",
+        "method": "clipboard",
+        "help": "Copies the note; paste it into a new note and turn on Markdown for it."
+      },
+      {
+        "id": "standard-notes",
+        "name": "Standard Notes",
+        "method": "clipboard",
+        "help": "Copies the note; paste it into a new note. Its notes are encrypted, so there is no API to send to."
+      },
+      {
+        "id": "zoho-notebook",
+        "name": "Zoho Notebook",
+        "method": "clipboard",
+        "help": "Copies the note; paste it into a new text card."
+      },
+      {
+        "id": "goodnotes",
+        "name": "Goodnotes",
+        "method": "clipboard",
+        "help": "Copies the note; paste it into a text box. Goodnotes is for handwriting and has no way to receive notes."
+      },
+      {
+        "id": "notability",
+        "name": "Notability",
+        "method": "clipboard",
+        "help": "Copies the note; paste it into a note. Notability is for handwriting and has no way to receive notes."
+      },
+      {
+        "id": "clipboard",
+        "name": "Clipboard (any app)",
+        "method": "clipboard",
+        "help": "Copies the note as Markdown to paste anywhere."
+      }
+    ]
+  }
+}
