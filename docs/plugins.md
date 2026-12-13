@@ -32,6 +32,7 @@ packs, the hook is simply a file the browser already reads:
 | --- | --- | --- |
 | `ThemeProvider` | `theme` pack: a set of design tokens | **Stage 1** |
 | (search layer) | `search` pack: a search engine address | **Stage 1** |
+| Export button | `notes` pack: the list of note apps to export to (see [note-export.md](note-export.md)) | **Built** |
 | `NetworkFilter` | filter list (EasyList format), run by adblock-rust | Stage 4 |
 | `ContentMutator` | declarative mod (.yml), e.g. "make this site dark" | Stage 4 |
 | `ProxyRouter` | WireGuard `.conf` file | Stage 4 |

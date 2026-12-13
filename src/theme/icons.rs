@@ -20,6 +20,7 @@ pub enum Icon {
     Limits,
     Usage,
     Downloads,
+    Export,
     Plugins,
 }
 
@@ -121,6 +122,19 @@ pub fn paint(painter: &Painter, rect: Rect, size: f32, icon: Icon, color: Color3
             line(vec![p(0.5, 0.15), p(0.5, 0.62)]);
             line(vec![p(0.3, 0.44), p(0.5, 0.64), p(0.7, 0.44)]);
             line(vec![p(0.2, 0.62), p(0.2, 0.84), p(0.8, 0.84), p(0.8, 0.62)]);
+        }
+        Icon::Export => {
+            // An arrow leaving a box.
+            line(vec![p(0.5, 0.62), p(0.5, 0.14)]);
+            line(vec![p(0.3, 0.32), p(0.5, 0.12), p(0.7, 0.32)]);
+            line(vec![
+                p(0.3, 0.42),
+                p(0.2, 0.42),
+                p(0.2, 0.86),
+                p(0.8, 0.86),
+                p(0.8, 0.42),
+                p(0.7, 0.42),
+            ]);
         }
         Icon::Plugins => {
             // Four rounded squares, like an app grid.

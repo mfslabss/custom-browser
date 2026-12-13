@@ -29,6 +29,7 @@ mod history;
 mod input;
 mod library;
 mod limits;
+mod notes;
 mod page_context;
 mod plugin_panel;
 mod plugins;
@@ -82,6 +83,8 @@ enum AppEvent {
     PluginJobDone,
     /// The background picture was found and decoded (or that failed).
     BackdropLoaded,
+    /// The page was read, or a note was sent, for the Notes panel.
+    NotesDone,
     /// A download has news (it started, finished, or a page load was checked).
     Downloads,
 }
@@ -132,6 +135,7 @@ struct SidePanels<'a> {
     limits: &'a mut limits::panel::LimitsPanel,
     /// The app background, drawn behind everything (and edited in the theme editor).
     backdrop: &'a mut backdrop::Backdrop,
+    notes: &'a mut notes::NotesPanel,
     downloads: &'a mut downloads::Downloads,
     usage: &'a mut usage_window::UsageWindow,
 }
@@ -243,6 +247,7 @@ impl Gfx {
             plugins: plugin_panel,
             limits: limits_panel,
             backdrop,
+            notes: notes_panel,
             downloads,
             usage: usage_window,
         } = panels;
@@ -297,6 +302,7 @@ impl Gfx {
         let mut limits_changed = false;
         chrome_state.editor_toggle = None;
         chrome_state.plugins_open = plugin_panel.open;
+        chrome_state.notes_open = notes_panel.enabled().then_some(notes_panel.open);
         chrome_state.downloads_open = downloads.panel.open;
         chrome_state.downloads_progress = downloads.progress();
         let mut output = ctx.run_ui(raw_input, |ui| {
@@ -348,6 +354,7 @@ impl Gfx {
                 &theme.tokens
             };
             plugin_panel.show(ui, tokens);
+            actions.extend(notes_panel.show(ui, tokens));
             downloads::panel::show(downloads, ui, tokens);
             let mut chrome_area = egui::Rect::NOTHING;
             if let Some(browser) = browser {
@@ -701,6 +708,8 @@ struct App {
     tokens_path: std::path::PathBuf,
     editor: Editor,
     plugin_panel: plugin_panel::PluginPanel,
+    /// Export to note apps (see [`notes`]).
+    notes: notes::NotesPanel,
     /// Bookmarks and history.
     library: Library,
     /// The app background picture (see [`backdrop`]).
@@ -826,6 +835,18 @@ impl App {
         None
     }
 
+    /// A copy of the page as it is drawn now, for a screenshot in an exported note.
+    fn page_screenshot(&self) -> Option<notes::Screenshot> {
+        let gfx = self.gfx.as_ref()?;
+        let size = gfx.page.as_ref()?.size;
+        let len = size.width as usize * size.height as usize * 4;
+        Some(notes::Screenshot {
+            width: size.width,
+            height: size.height,
+            rgba: gfx.page_pixels.get(..len)?.to_vec(),
+        })
+    }
+
     /// Carry out something the person asked for in the chrome or with a shortcut.
     fn apply(&mut self, action: Action) {
         if action == Action::ToggleDownloads {
@@ -837,6 +858,19 @@ impl App {
         }
         if action == Action::TogglePlugins {
             self.plugin_panel.toggle();
+            if let Some(gfx) = &self.gfx {
+                gfx.window.request_redraw();
+            }
+            return;
+        }
+        if matches!(action, Action::ToggleNotes | Action::CaptureNote) {
+            let read = match action {
+                Action::ToggleNotes => self.notes.toggle(),
+                _ => self.notes.open,
+            };
+            if read && let Some(browser) = &self.browser {
+                self.notes.capture(browser.active(), self.page_screenshot());
+            }
             if let Some(gfx) = &self.gfx {
                 gfx.window.request_redraw();
             }
@@ -932,6 +966,8 @@ impl App {
             | Action::ToggleLimits
             | Action::ToggleUsage
             | Action::TogglePlugins
+            | Action::ToggleNotes
+            | Action::CaptureNote
             | Action::ToggleDownloads
             | Action::ToggleBookmark
             | Action::ShowLibrary(_)
@@ -1128,6 +1164,7 @@ fn shortcut(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
             "r" => Some(Action::Reload),
             "e" if mods.shift_key() => Some(Action::ToggleEditor),
             "p" if mods.shift_key() => Some(Action::TogglePlugins),
+            "s" if mods.shift_key() => Some(Action::ToggleNotes),
             // Ctrl+J, or Cmd+Shift+J on a Mac (Cmd+J is taken there), as in Chrome.
             "j" if mac == mods.shift_key() => Some(Action::ToggleDownloads),
             "d" if !mods.shift_key() => Some(Action::ToggleBookmark),
@@ -1266,6 +1303,13 @@ impl ApplicationHandler<AppEvent> for App {
                     gfx.window.request_redraw();
                 }
             }
+            AppEvent::NotesDone => {
+                if self.notes.poll()
+                    && let Some(gfx) = &self.gfx
+                {
+                    gfx.window.request_redraw();
+                }
+            }
             AppEvent::Downloads => {
                 if self.downloads.poll()
                     && let Some(gfx) = &self.gfx
@@ -1276,6 +1320,8 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::PluginJobDone => {
                 // A backdrop pack may have been turned on or off.
                 self.backdrop.check_file(self.theme.tokens.backdrop.blur);
+                // A notes pack may have been turned on or removed.
+                self.notes.reload_pack();
                 if self.plugin_panel.poll() {
                     let (search, error) = search::load(&search::settings_path());
                     if let Some(err) = error {
@@ -1449,6 +1495,7 @@ impl ApplicationHandler<AppEvent> for App {
                         plugins: &mut self.plugin_panel,
                         limits: &mut self.limits_panel,
                         backdrop: &mut self.backdrop,
+                        notes: &mut self.notes,
                         downloads: &mut self.downloads,
                         usage: &mut self.usage_window,
                     },
@@ -1558,6 +1605,12 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
             let proxy = event_loop.create_proxy();
             move || {
                 let _ = proxy.send_event(AppEvent::PluginJobDone);
+            }
+        }),
+        notes: notes::NotesPanel::new({
+            let proxy = event_loop.create_proxy();
+            move || {
+                let _ = proxy.send_event(AppEvent::NotesDone);
             }
         }),
         library,

@@ -89,6 +89,16 @@
       "description": "Search with Startpage, which shows Google results without tracking you.",
       "url": "packs/startpage.plugin.json",
       "sha256": "707cfd646cda18e99bc0ea7b69efa5b47f83dd079ecdef1b0b62023a3bc4782c"
+    },
+    {
+      "id": "note-export",
+      "name": "Note export",
+      "kind": "notes",
+      "version": "1.0.0",
+      "author": "custom-browser",
+      "description": "Adds an Export button that sends the page or the selected text to 20 note apps: Obsidian, Notion, OneNote, Evernote, Joplin, Logseq and more.",
+      "url": "packs/note-export.plugin.json",
+      "sha256": "e208d4671a3dc70dcf326b446c89aa4eb3b702af653d66f1085e436e96f296c6"
     }
   ],
   "planned": [
