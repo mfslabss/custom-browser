@@ -53,6 +53,8 @@ Web pages are not editable this way yet; the editor covers the browser's own con
 | color | `tab_background`, `_hover`, `_active` | Other tabs, a tab under the mouse, the selected tab |
 | color | `tab_text`, `tab_text_active` | Titles of other tabs, and of the selected tab |
 | color | `loading_indicator` | Spinner while a page loads |
+| color | `bookmark_star` | The star in the address bar when the page is bookmarked |
+| color | `list_row_hover` | A row in the bookmarks or history list under the mouse |
 | size | `toolbar_height` | Full toolbar height, padding included |
 | size | `border_width` | Lines and outlines |
 | size | `widget_min_height`, `icon` | Smallest button height; checkbox and spinner size |
@@ -60,13 +62,15 @@ Web pages are not editable this way yet; the editor covers the browser's own con
 | size | `tab_max_width`, `tab_min_width` | Widest and narrowest a tab can be |
 | size | `nav_button` | Back, forward, reload, new-tab and close-tab buttons |
 | size | `address_bar_height` | Height of the address bar |
+| size | `library_panel_width` | Width of the bookmarks and history panel |
 | spacing | `item_x`, `item_y` | Gap between neighbouring items |
 | spacing | `toolbar_padding_x`, `toolbar_padding_y` | Space inside the toolbar's edges |
 | spacing | `button_padding_x`, `button_padding_y` | Space around a button's label |
 | spacing | `menu_padding`, `window_padding`, `indent` | Menus, floating windows, indented lists |
 | spacing | `tab_gap`, `tab_padding_x` | Gap between tabs; space inside a tab |
 | spacing | `address_bar_padding_x` | Space inside the address bar's edges |
-| rounding | `toolbar`, `widget`, `menu`, `window`, `tab`, `address_bar` | Corner radius; `0` is square |
+| spacing | `list_row_padding_x`, `list_row_padding_y` | Space inside a bookmarks or history row |
+| rounding | `toolbar`, `widget`, `menu`, `window`, `tab`, `address_bar`, `list_row` | Corner radius; `0` is square |
 | font | `body`, `small`, `button`, `heading`, `monospace` | Text sizes |
 | font | `icon` | Arrows on the back, forward and reload buttons |
 

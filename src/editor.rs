@@ -34,6 +34,9 @@ pub enum Element {
     AddressBar,
     LoadingIndicator,
     MessageStrip,
+    BookmarkStar,
+    LibraryPanel,
+    ListRow,
 }
 
 impl Element {
@@ -50,6 +53,9 @@ impl Element {
             Self::AddressBar => "Address",
             Self::LoadingIndicator => "Spinner",
             Self::MessageStrip => "Message",
+            Self::BookmarkStar => "Star",
+            Self::LibraryPanel => "Library",
+            Self::ListRow => "Row",
         }
     }
 
@@ -140,6 +146,27 @@ impl Element {
                 ("Background", "color.panel_background"),
                 ("Error", "color.error"),
                 ("Font", "font.body"),
+            ],
+            Self::BookmarkStar => &[
+                ("Filled", "color.bookmark_star"),
+                ("Empty", "color.text_weak"),
+                ("Size", "size.icon"),
+            ],
+            Self::LibraryPanel => &[
+                ("Background", "color.panel_background"),
+                ("Width", "size.library_panel_width"),
+                ("Padding", "spacing.menu_padding"),
+                ("Hint", "color.text_weak"),
+            ],
+            Self::ListRow => &[
+                ("Hover", "color.list_row_hover"),
+                ("Text", "color.text"),
+                ("Detail", "color.text_weak"),
+                ("Font", "font.body"),
+                ("Small", "font.small"),
+                ("Horizontal", "spacing.list_row_padding_x"),
+                ("Vertical", "spacing.list_row_padding_y"),
+                ("Corners", "rounding.list_row"),
             ],
         }
     }
@@ -434,7 +461,7 @@ mod tests {
     use super::*;
     use crate::theme::Tokens;
 
-    const ALL: [Element; 11] = [
+    const ALL: [Element; 14] = [
         Element::TabStrip,
         Element::Tab,
         Element::SelectedTab,
@@ -446,6 +473,9 @@ mod tests {
         Element::AddressBar,
         Element::LoadingIndicator,
         Element::MessageStrip,
+        Element::BookmarkStar,
+        Element::LibraryPanel,
+        Element::ListRow,
     ];
 
     /// Every part's names are single words, not repeated within the part, and every token
