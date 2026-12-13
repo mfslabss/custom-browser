@@ -703,11 +703,32 @@ fn start_url() -> Result<Url, String> {
     let Some(arg) = std::env::args().nth(1) else {
         return Url::parse(DEFAULT_PAGE).map_err(|e| format!("built-in page: {e}"));
     };
-    if let Ok(url) = Url::parse(&arg) {
+    url_from_arg(&arg)
+}
+
+/// The page to open for a command-line argument: a file that exists (checked first, so a
+/// Windows path such as `C:\pages\a.html` is not mistaken for an address with the
+/// scheme "c"), otherwise a full address. A path that is not there is reported by name
+/// instead of opening a broken page.
+fn url_from_arg(arg: &str) -> Result<Url, String> {
+    let path = std::path::Path::new(arg);
+    if path.exists() {
+        let path = std::path::absolute(path).map_err(|e| format!("{arg}: {e}"))?;
+        return Url::from_file_path(&path)
+            .map_err(|()| format!("cannot turn {} into a file address", path.display()));
+    }
+    if let Ok(url) = Url::parse(arg)
+        && url.scheme().len() > 1
+    {
         return Ok(url);
     }
-    let path = std::path::absolute(&arg).map_err(|e| format!("{arg}: {e}"))?;
-    Url::from_file_path(&path).map_err(|()| format!("not a URL or file path: {arg}"))
+    let tried = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    Err(format!(
+        "file not found: {}\nGive a web address (https://...) or a path that exists; \
+         relative paths count from the folder you ran the command in ({}).",
+        tried.display(),
+        std::env::current_dir().map_or_else(|_| "?".to_owned(), |d| d.display().to_string())
+    ))
 }
 
 struct App {
@@ -1740,4 +1761,39 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
     } else {
         std::process::ExitCode::SUCCESS
     })
+}
+
+#[cfg(test)]
+mod start_url_tests {
+    use super::url_from_arg;
+
+    #[test]
+    fn addresses_pass_through() {
+        assert_eq!(
+            url_from_arg("https://servo.org/").unwrap().as_str(),
+            "https://servo.org/"
+        );
+        assert_eq!(
+            url_from_arg("data:text/html,hi").unwrap().as_str(),
+            "data:text/html,hi"
+        );
+    }
+
+    #[test]
+    fn existing_files_become_file_addresses() {
+        // Relative to the package folder, where the tests run.
+        let url = url_from_arg("test-pages/popups.html").unwrap();
+        assert_eq!(url.scheme(), "file");
+        assert!(url.path().ends_with("/test-pages/popups.html"));
+        let absolute = std::path::absolute("test-pages/popups.html").unwrap();
+        let url = url_from_arg(&absolute.display().to_string()).unwrap();
+        assert_eq!(url.scheme(), "file");
+    }
+
+    #[test]
+    fn missing_files_are_named() {
+        let err = url_from_arg("no-such-folder/nope.html").unwrap_err();
+        assert!(err.contains("file not found"), "{err}");
+        assert!(err.contains("nope.html"), "{err}");
+    }
 }
