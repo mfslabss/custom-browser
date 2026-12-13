@@ -222,6 +222,19 @@ impl Tab {
         self.webview.is_none()
     }
 
+    /// When the tab was last on screen.
+    pub fn last_seen(&self) -> Instant {
+        self.last_seen
+    }
+
+    /// The page the tab shows, or showed when it went to sleep.
+    pub fn url(&self) -> Option<Url> {
+        match &self.webview {
+            Some(webview) => webview.url(),
+            None => self.url.clone(),
+        }
+    }
+
     /// Text for the tab strip: the page title, else its address, else "New tab".
     pub fn title(&self) -> String {
         if let Some(webview) = &self.webview {
@@ -305,6 +318,17 @@ impl Browser {
         };
         browser.open_tab(url);
         Ok(browser)
+    }
+
+    /// Ask Servo how much memory each part of each page uses. The answer comes back on
+    /// another thread, through `callback` (used by the Usage window).
+    pub fn create_memory_report(
+        &self,
+        callback: servo_base::generic_channel::GenericCallback<
+            servo::profile_traits::mem::MemoryReportResult,
+        >,
+    ) {
+        self.servo.create_memory_report(callback);
     }
 
     /// Let Servo process pending messages. Call this whenever the event loop wakes.

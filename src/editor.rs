@@ -37,6 +37,8 @@ pub enum Element {
     BookmarkStar,
     LibraryPanel,
     ListRow,
+    /// The Usage window (picked with its Style button rather than by clicking).
+    UsageWindow,
 }
 
 impl Element {
@@ -56,6 +58,7 @@ impl Element {
             Self::BookmarkStar => "Star",
             Self::LibraryPanel => "Library",
             Self::ListRow => "Row",
+            Self::UsageWindow => "Usage",
         }
     }
 
@@ -167,6 +170,19 @@ impl Element {
                 ("Horizontal", "spacing.list_row_padding_x"),
                 ("Vertical", "spacing.list_row_padding_y"),
                 ("Corners", "rounding.list_row"),
+            ],
+            Self::UsageWindow => &[
+                ("Background", "color.panel_background"),
+                ("Meter", "color.usage_meter"),
+                ("Track", "color.usage_meter_track"),
+                ("High", "color.usage_meter_high"),
+                ("Text", "color.text"),
+                ("Heading", "color.text_strong"),
+                ("Detail", "color.text_weak"),
+                ("Width", "size.usage_window_width"),
+                ("Thickness", "size.usage_meter_height"),
+                ("Padding", "spacing.window_padding"),
+                ("Corners", "rounding.window"),
             ],
         }
     }
@@ -341,6 +357,8 @@ impl Editor {
                             .collect();
                         changed |= self.token_rows(ui, "all", tokens, &rows);
                     });
+                ui.add_space(8.0);
+                crate::guides::section(ui);
             });
         if changed {
             self.changed_at = Some(Instant::now());
@@ -461,7 +479,7 @@ mod tests {
     use super::*;
     use crate::theme::Tokens;
 
-    const ALL: [Element; 14] = [
+    const ALL: [Element; 15] = [
         Element::TabStrip,
         Element::Tab,
         Element::SelectedTab,
@@ -476,6 +494,7 @@ mod tests {
         Element::BookmarkStar,
         Element::LibraryPanel,
         Element::ListRow,
+        Element::UsageWindow,
     ];
 
     /// Every part's names are single words, not repeated within the part, and every token
