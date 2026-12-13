@@ -568,7 +568,15 @@ impl App {
             }
             Action::ToggleBookmark => {
                 let webview = self.browser.as_ref()?.active();
-                let url = webview.url().filter(history::worth_keeping)?;
+                let Some(url) = webview.url().filter(history::worth_keeping) else {
+                    // Say why nothing happened, under the star.
+                    self.chrome.star_notice_until = Some(Instant::now() + library::STAR_NOTICE_FOR);
+                    println!("this page can't be bookmarked");
+                    if let Some(gfx) = &self.gfx {
+                        gfx.window.request_redraw();
+                    }
+                    return None;
+                };
                 let title = chrome::tab_title(webview);
                 let saved = lib.bookmarks.toggle(url.as_str(), &title);
                 let verb = if saved {

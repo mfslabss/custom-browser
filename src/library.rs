@@ -357,14 +357,10 @@ pub fn star_button(
     actions: &mut Vec<Action>,
 ) {
     let size = t.size.icon + 6.0;
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let (rect, response) = ui.allocate_exact_size(vec2(size, size), sense);
+    // Clickable even when the page can't be saved, so a click always gets an answer.
+    let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     state.mark(rect, Element::BookmarkStar);
-    if enabled && response.hovered() {
+    if response.hovered() {
         ui.painter().rect_filled(
             rect,
             crate::theme::egui_style::radius(t.rounding.widget),
@@ -375,8 +371,11 @@ pub fn star_button(
         Color32::from(t.color.bookmark_star)
     } else if enabled && response.hovered() {
         Color32::from(t.color.text_strong)
-    } else {
+    } else if enabled {
         Color32::from(t.color.text_weak)
+    } else {
+        // Faded: this page can't be bookmarked.
+        Color32::from(t.color.text_weak).gamma_multiply(0.4)
     };
     let points = star_points(rect.center(), t.size.icon / 2.0);
     if saved {
@@ -392,7 +391,7 @@ pub fn star_button(
         "Ctrl"
     };
     let tip = match (enabled, saved) {
-        (false, _) => "Only web pages and files can be bookmarked".to_owned(),
+        (false, _) => CANT_BOOKMARK.to_owned(),
         (true, false) => format!("Bookmark this page ({key}+D)"),
         (true, true) => format!("Remove this bookmark ({key}+D)"),
     };
@@ -400,6 +399,35 @@ pub fn star_button(
     if response.clicked() {
         actions.push(Action::ToggleBookmark);
     }
+    star_notice(ui, t, rect, state);
+}
+
+const CANT_BOOKMARK: &str =
+    "This page can't be bookmarked. Open a web page (like servo.org) or a file first.";
+
+/// How long the "can't be bookmarked" note stays up.
+pub const STAR_NOTICE_FOR: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// The note under the star after trying to bookmark a page that can't be saved.
+fn star_notice(ui: &Ui, t: &Tokens, star: Rect, state: &mut ChromeState) {
+    let Some(until) = state.star_notice_until else {
+        return;
+    };
+    let now = Instant::now();
+    if now >= until {
+        state.star_notice_until = None;
+        return;
+    }
+    ui.ctx().request_repaint_after(until - now);
+    egui::Area::new(egui::Id::unique("star-notice"))
+        .order(egui::Order::Tooltip)
+        .pivot(egui::Align2::RIGHT_TOP)
+        .fixed_pos(star.right_bottom() + vec2(0.0, t.spacing.item_y))
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.label(CANT_BOOKMARK);
+            });
+        });
 }
 
 /// The ten corners of a five-pointed star, point up, starting at the top: outer and inner

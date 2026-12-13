@@ -71,6 +71,9 @@ pub struct ChromeState {
     pub library: Option<Section>,
     /// "Clear history" was clicked and is waiting for a yes or no.
     pub confirm_clear_history: bool,
+    /// Until when to show "this page can't be bookmarked" under the star, after a click
+    /// (or Ctrl+D) on a page that can't be saved.
+    pub star_notice_until: Option<std::time::Instant>,
 }
 
 impl ChromeState {
