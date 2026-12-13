@@ -1,0 +1,12 @@
+{
+  "id": "brave-search",
+  "name": "Brave Search",
+  "version": "1.0.0",
+  "author": "custom-browser",
+  "description": "Search with Brave Search instead of DuckDuckGo.",
+  "kind": "search",
+  "search": {
+    "name": "Brave Search",
+    "url": "https://search.brave.com/search?q={query}"
+  }
+}

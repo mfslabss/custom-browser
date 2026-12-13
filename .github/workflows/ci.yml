@@ -7,6 +7,9 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # No debug info in CI builds: Servo's debug info nearly fills the Linux runner's disk,
+  # which made the cache step fail with "No space left on device".
+  CARGO_PROFILE_DEV_DEBUG: "0"
 
 jobs:
   check:

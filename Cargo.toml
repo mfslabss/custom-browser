@@ -24,6 +24,13 @@ euclid = "0.22.14"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+# Used only to download plugin packs. Servo already depends on all of these, so they add
+# no new crates to the build.
+hyper = { version = "1.13.1", features = ["client", "http1"] }
+hyper-util = { version = "0.1.22", features = ["client-legacy", "http1", "tokio"] }
+hyper-rustls = { version = "0.27.10", default-features = false, features = ["http1", "tls12", "webpki-tokio", "aws-lc-rs"] }
+http-body-util = "0.1.5"
+tokio = { version = "1.54.2", features = ["rt", "time"] }
 
 # Plain `cargo run` builds without optimisation, and an unoptimised Servo paints pages
 # many times slower. Optimise the dependencies (Servo, egui, wgpu...) even in dev builds;
