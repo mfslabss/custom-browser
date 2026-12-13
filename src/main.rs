@@ -23,6 +23,7 @@ mod catalog;
 mod chrome;
 mod downloads;
 mod editor;
+mod fonts;
 mod frame_stats;
 mod guides;
 mod history;
@@ -39,6 +40,7 @@ mod search;
 mod start_page;
 mod store;
 mod theme;
+mod themes;
 mod usage_window;
 mod zoom;
 
@@ -191,6 +193,8 @@ impl Gfx {
 
         let clear_color = theme::egui_style::clear_color(tokens, config.format.is_srgb());
         let egui_ctx = egui::Context::default();
+        let font_look = fonts::load_startup();
+        fonts::install_startup(&egui_ctx, &font_look);
         theme::egui_style::apply(&egui_ctx, tokens);
         let egui_state = egui_winit::State::new(
             egui_ctx,

@@ -115,7 +115,10 @@ impl Pack {
             ("backdrop", self.backdrop.is_some(), Kind::Backdrop),
         ];
         for (part, present, kind) in parts {
-            if present && kind != self.kind {
+            // A theme may also carry a background (a wallpaper theme), so custom themes
+            // can remember the background they were made with.
+            let theme_background = part == "backdrop" && self.kind == Kind::Theme;
+            if present && kind != self.kind && !theme_background {
                 return Err(format!(
                     "a {} pack must not have a \"{part}\" part",
                     kind_name(self.kind)
@@ -138,6 +141,9 @@ impl Pack {
             }
             Kind::Theme => {
                 Tokens::from_json(&self.theme_text()?).map_err(|e| format!("theme: {e}"))?;
+                if let Some(backdrop) = &self.backdrop {
+                    crate::backdrop::Settings::parse(&backdrop.to_file_text())?;
+                }
             }
             Kind::Backdrop => {
                 let backdrop = self
@@ -158,7 +164,7 @@ impl Pack {
     }
 
     /// The theme part as the text of a tokens file.
-    fn theme_text(&self) -> Result<String, String> {
+    pub fn theme_text(&self) -> Result<String, String> {
         let theme = self
             .theme
             .as_ref()
@@ -246,7 +252,7 @@ impl Active {
             .unwrap_or_default()
     }
 
-    fn save(&self, dir: &Path) -> Result<(), String> {
+    pub fn save(&self, dir: &Path) -> Result<(), String> {
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())? + "\n";
         write_file(&Self::path(dir), text.as_bytes())
     }
@@ -257,7 +263,7 @@ impl Active {
             .any(|slot| slot.as_deref() == Some(id))
     }
 
-    fn slot(&mut self, kind: Kind) -> &mut Option<String> {
+    pub fn slot(&mut self, kind: Kind) -> &mut Option<String> {
         match kind {
             Kind::Theme => &mut self.theme,
             Kind::Search => &mut self.search,
@@ -293,7 +299,7 @@ pub fn list(dir: &Path) -> Vec<Result<Pack, String>> {
         .collect()
 }
 
-fn load(path: &Path) -> Result<Pack, String> {
+pub fn load(path: &Path) -> Result<Pack, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     Pack::parse(&bytes)
 }
@@ -327,6 +333,13 @@ pub fn use_pack(
                     .map_err(|e| format!("cannot back up {}: {e}", target.display()))?;
             }
             write_file(&target, text.as_bytes())?;
+            // A theme that carries a background sets it too.
+            if let (Kind::Theme, Some(backdrop)) = (pack.kind, &pack.backdrop) {
+                write_file(
+                    &backdrop_path(search_path),
+                    backdrop.to_file_text().as_bytes(),
+                )?;
+            }
             target
         }
         None => path,
@@ -354,7 +367,7 @@ pub fn remove(id: &str, dir: &Path) -> Result<(), String> {
 }
 
 /// Write through a temporary file, so the theme's live reload never sees half a file.
-fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let fail = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(fail)?;

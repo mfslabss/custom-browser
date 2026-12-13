@@ -54,24 +54,6 @@ pub enum Source {
     Lively,
 }
 
-impl Source {
-    pub const ALL: [Source; 4] = [
-        Source::None,
-        Source::Image,
-        Source::WallpaperEngine,
-        Source::Lively,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Source::None => "Colours only",
-            Source::Image => "Picture",
-            Source::WallpaperEngine => "Wallpaper Engine",
-            Source::Lively => "Lively",
-        }
-    }
-}
-
 /// The contents of `settings/backdrop.json`, and the `backdrop` part of a backdrop pack.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -80,6 +62,10 @@ pub struct Settings {
     /// The picture file, for `"source": "image"`.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub image: String,
+    /// For `wallpaper-engine` and `lively`: one particular wallpaper (the path of its
+    /// `project.json`, or of its Lively folder). Empty means whatever is picked in the app.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub item: String,
 }
 
 impl Settings {
@@ -324,9 +310,46 @@ pub fn find(settings: &Settings) -> Result<Option<Found>, String> {
                 image,
             }))
         }
+        Source::WallpaperEngine if !settings.item.trim().is_empty() => {
+            wallpaper_engine::from_project(Path::new(settings.item.trim())).map(Some)
+        }
+        Source::Lively if !settings.item.trim().is_empty() => {
+            lively::from_folder(Path::new(settings.item.trim())).map(Some)
+        }
         Source::WallpaperEngine => wallpaper_engine::find().map(Some),
         Source::Lively => lively::find().map(Some),
     }
+}
+
+/// One wallpaper an app offers, for the Themes list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Wallpaper {
+    pub title: String,
+    /// "video", "scene", "picture"... as the app names it; empty if unknown.
+    pub kind: String,
+    /// What goes in [`Settings::item`].
+    pub item: String,
+}
+
+/// Most wallpapers listed per app, so a huge library cannot make the list heavy.
+const MAX_LISTED: usize = 500;
+
+fn list_sorted(mut list: Vec<Wallpaper>) -> Vec<Wallpaper> {
+    list.sort_by_key(|w| w.title.to_lowercase());
+    list.dedup_by(|a, b| a.item == b.item);
+    list.truncate(MAX_LISTED);
+    list
+}
+
+/// The folders directly inside `dir`.
+fn subfolders(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect()
 }
 
 /// A decoded picture, ready to become a texture.
@@ -421,6 +444,32 @@ pub mod wallpaper_engine {
             format!("the wallpaper picked in Wallpaper Engine ({project}) was not found")
         })?;
         from_project(&project)
+    }
+
+    /// Every wallpaper installed: your Workshop downloads and the ones Wallpaper Engine
+    /// ships and you made yourself. Only the small `project.json` files are read.
+    pub fn list() -> Vec<Wallpaper> {
+        let mut found = Vec::new();
+        for lib in steam_libraries() {
+            let mut folders = subfolders(&lib.join("steamapps/workshop/content/431960"));
+            for sub in ["defaultprojects", "myprojects"] {
+                folders.extend(subfolders(
+                    &lib.join("steamapps/common/wallpaper_engine/projects")
+                        .join(sub),
+                ));
+            }
+            for folder in folders {
+                let project = folder.join("project.json");
+                if let Ok(info) = read_json(&project) {
+                    found.push(Wallpaper {
+                        title: field(&info, "title").unwrap_or("Untitled").to_owned(),
+                        kind: field(&info, "type").unwrap_or("").to_ascii_lowercase(),
+                        item: project.display().to_string(),
+                    });
+                }
+            }
+        }
+        list_sorted(found)
     }
 
     /// The `project.json` of the wallpaper on the first monitor. In `config.json` it sits
@@ -577,6 +626,39 @@ pub mod lively {
             folder.pop();
         }
         from_folder(&folder)
+    }
+
+    /// Every wallpaper in Lively's library (and the ones you added), by folder.
+    pub fn list() -> Vec<Wallpaper> {
+        let mut roots = Vec::new();
+        for data in data_folders() {
+            roots.push(data.join("Library/wallpapers"));
+            // Lively's settings can move the library somewhere else.
+            if let Ok(settings) = read_json(&data.join("Settings.json"))
+                && let Some(dir) = field(&settings, "WallpaperDir")
+            {
+                roots.push(Path::new(dir).join("wallpapers"));
+                roots.push(PathBuf::from(dir));
+            }
+        }
+        let mut found = Vec::new();
+        for root in roots {
+            for folder in subfolders(&root) {
+                if let Ok(info) = read_json(&folder.join("LivelyInfo.json")) {
+                    let kind = type_name(
+                        info.as_object()
+                            .and_then(|m| m.iter().find(|(k, _)| k.eq_ignore_ascii_case("type")))
+                            .map(|(_, v)| v),
+                    );
+                    found.push(Wallpaper {
+                        title: field(&info, "Title").unwrap_or("Untitled").to_owned(),
+                        kind,
+                        item: folder.display().to_string(),
+                    });
+                }
+            }
+        }
+        list_sorted(found)
     }
 
     /// Lively's wallpaper types, numbered as Lively saves them.

@@ -401,3 +401,20 @@ Cheapest and most useful first:
 8. **WASM mods with permissions, then the AI agent** on top of them.
 
 The resource limiter is not in this list because it is core work already under way.
+
+## Themes panel: your themes, wallpaper themes and fonts
+
+The toolbar's Theme button opens a panel with tabs:
+
+- **Themes**: "Save as new theme" stores the current colours, sizes and background as a
+  `my-<name>.plugin.json` theme pack in the plugins folder. There is no limit on how many.
+  Use, Update (replace with the current look) and Delete (asks twice) each one. A theme pack
+  may carry an optional `backdrop` part, which is how a saved theme remembers its background.
+- **Picture**, **Wallpaper Engine**, **Lively**: backgrounds. Each wallpaper the app has is
+  listed as a theme you can switch to (`"item"` in `settings/backdrop.json` names the
+  wallpaper; empty means "follow the app's current wallpaper"). Lists are plain text, read
+  once on a short-lived thread when the tab opens.
+- **Fonts**: kept apart from the UI themes in `settings/fonts.json` and
+  `settings/fonts/<name>.json` (saved sets, unlimited): font file, text colour, text
+  background (behind typed text) and text size. See `src/fonts.rs`.
+- **Edit**: the design tokens of the part you clicked (as before).
