@@ -1,0 +1,11 @@
+{
+  "id": "wallpaper-engine",
+  "name": "Wallpaper Engine backdrop",
+  "version": "1.0.0",
+  "author": "custom-browser",
+  "description": "Windows: uses the wallpaper you picked in Wallpaper Engine as the browser's background. Video, scene and web wallpapers show their preview picture for now.",
+  "kind": "backdrop",
+  "backdrop": {
+    "source": "wallpaper-engine"
+  }
+}

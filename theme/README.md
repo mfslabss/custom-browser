@@ -55,6 +55,9 @@ Web pages are not editable this way yet; the editor covers the browser's own con
 | color | `loading_indicator` | Spinner while a page loads |
 | color | `bookmark_star` | The star in the address bar when the page is bookmarked |
 | color | `list_row_hover` | A row in the bookmarks or history list under the mouse |
+| color | `backdrop_top`, `backdrop_bottom` | The app background: a gradient seen on the new-tab page and behind the tabs |
+| color | `backdrop_dim` | Laid over a background picture so text stays readable (the alpha digits set how much) |
+| color | `shadow` | Soft shadows under menus, popups, tiles and the selected tab |
 | color | `progress` | The filled part of a download's progress bar |
 | size | `toolbar_height` | Full toolbar height, padding included |
 | size | `border_width` | Lines and outlines |
@@ -64,6 +67,7 @@ Web pages are not editable this way yet; the editor covers the browser's own con
 | size | `nav_button` | Back, forward, reload, new-tab and close-tab buttons |
 | size | `address_bar_height` | Height of the address bar |
 | size | `library_panel_width` | Width of the bookmarks and history panel |
+| size | `shadow_blur` | How far soft shadows spread. `0` (the default) turns off all the soft effects: shadows, the address bar's glow and curved tab corners. The Polished plugin pack turns them on |
 | size | `downloads_panel_width` | Width of the Downloads panel |
 | size | `preview_height` | Tallest a file preview gets in the Downloads panel |
 | spacing | `item_x`, `item_y` | Gap between neighbouring items |
@@ -75,7 +79,19 @@ Web pages are not editable this way yet; the editor covers the browser's own con
 | spacing | `list_row_padding_x`, `list_row_padding_y` | Space inside a bookmarks or history row |
 | rounding | `toolbar`, `widget`, `menu`, `window`, `tab`, `address_bar`, `list_row` | Corner radius; `0` is square |
 | font | `body`, `small`, `button`, `heading`, `monospace` | Text sizes |
-| font | `icon` | Arrows on the back, forward and reload buttons |
+| font | `icon` | Size of the icons on the toolbar buttons |
+| backdrop | `chrome_opacity` | How solid the tabs and toolbar are over a background picture: `1` solid, `0` fully see-through |
+| backdrop | `blur` | Softens a background picture (`0` to `64`); done once when the picture loads, so it costs nothing while drawing |
+
+## The app background
+
+The **Background** section at the top of the Theme panel picks what is behind the
+browser's controls: **Colours only** (the `backdrop_top` to `backdrop_bottom` gradient),
+a **Picture** of your own (type its path, or drop the file onto the window while the panel
+is open), or the wallpaper you picked in **Wallpaper Engine** or **Lively** (also
+available as plugins in the Plugins panel, see `docs/plugins.md`). The choice is saved in
+`settings/backdrop.json`, separate from the tokens, so sharing a theme never shares the
+path to your pictures.
 
 You can leave tokens out of the file; missing ones use the built-in value. Names that do not
 exist are reported as errors so typos are caught.

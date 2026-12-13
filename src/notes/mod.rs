@@ -428,15 +428,15 @@ fn active_pack(dir: &std::path::Path) -> Option<NotesPack> {
 /// The toolbar's Export button, shown only when a `notes` pack is turned on.
 pub fn toolbar_button(ui: &mut Ui, t: &Tokens, open: Option<bool>) -> Option<Action> {
     let open = open?;
-    let size = egui::vec2(t.size.nav_button, t.size.nav_button);
     let cmd = if cfg!(target_os = "macos") {
         "Cmd"
     } else {
         "Ctrl"
     };
-    ui.add(Button::new("Export").selected(open).min_size(size))
+    let icon = crate::theme::icons::Icon::Export;
+    crate::chrome::icon_button(ui, t, icon, t.size.nav_button, open, true)
         .on_hover_text(format!(
-            "Send this page or the selected text to a note app ({cmd}+Shift+S)"
+            "Export: send this page or the selected text to a note app ({cmd}+Shift+S)"
         ))
         .clicked()
         .then_some(Action::ToggleNotes)
