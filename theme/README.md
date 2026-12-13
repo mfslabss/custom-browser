@@ -22,7 +22,7 @@ toolbar saying what is wrong and on which line. Fix it, save, and the message go
 3. The panel lists the tokens that style that part. Click a colour swatch for a colour
    picker, or type a hex colour next to it. Drag a number sideways, or double-click it and
    type.
-4. The change shows straight away and is saved to `tokens.json` a moment later. "All tokens"
+4. The change shows straight away and is saved to `tokens.json` a moment later. "Everything"
    at the bottom of the panel lists every token.
 5. Click **Done** (or **Theme** again) to go back to browsing.
 
