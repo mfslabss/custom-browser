@@ -21,6 +21,7 @@ pub enum Icon {
     Usage,
     Downloads,
     Export,
+    Passwords,
     Plugins,
 }
 
@@ -135,6 +136,17 @@ pub fn paint(painter: &Painter, rect: Rect, size: f32, icon: Icon, color: Color3
                 p(0.8, 0.42),
                 p(0.7, 0.42),
             ]);
+        }
+        Icon::Passwords => {
+            // A padlock: a body and a shackle.
+            painter.rect_stroke(
+                Rect::from_min_max(p(0.22, 0.46), p(0.78, 0.86)),
+                size * 0.1,
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+            line(arc(0.5, 0.46, 0.2, PI, 2.0 * PI));
+            painter.circle_filled(p(0.5, 0.66), 0.06 * size, color);
         }
         Icon::Plugins => {
             // Four rounded squares, like an app grid.

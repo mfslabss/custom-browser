@@ -50,6 +50,15 @@ percent-encoding = "2.3.2"
 surfman = { version = "0.14.0", default-features = false }
 gleam = "0.15.1"
 glow = "0.17.0"
+# Password manager (src/passwords/, docs/password-manager.md). Audited RustCrypto crates:
+# Argon2id turns the master password into a key, XChaCha20-Poly1305 encrypts the vault and
+# detects tampering. zeroize wipes secrets from memory. getrandom (OS randomness), chacha20,
+# subtle and arboard (clipboard) are already in the build through Servo and egui.
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["alloc", "zeroize"] }
+zeroize = "1.9.2"
+getrandom = "0.4.4"
+arboard = { version = "3.7.0", default-features = false }
 
 # Used only to read the browser's own memory and CPU use (src/limits/usage.rs), and on
 # Windows to keep note-app tokens in Credential Manager (src/notes/secrets.rs). Both are

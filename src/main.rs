@@ -31,6 +31,7 @@ mod library;
 mod limits;
 mod notes;
 mod page_context;
+mod passwords;
 mod plugin_panel;
 mod plugins;
 mod search;
@@ -38,6 +39,7 @@ mod start_page;
 mod store;
 mod theme;
 mod usage_window;
+mod zoom;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -83,6 +85,8 @@ enum AppEvent {
     PluginJobDone,
     /// The background picture was found and decoded (or that failed).
     BackdropLoaded,
+    /// The Passwords panel has news (a vault was unlocked, a page answered).
+    PasswordsWake,
     /// The page was read, or a note was sent, for the Notes panel.
     NotesDone,
     /// A download has news (it started, finished, or a page load was checked).
@@ -135,6 +139,7 @@ struct SidePanels<'a> {
     limits: &'a mut limits::panel::LimitsPanel,
     /// The app background, drawn behind everything (and edited in the theme editor).
     backdrop: &'a mut backdrop::Backdrop,
+    passwords: &'a mut passwords::panel::PasswordPanel,
     notes: &'a mut notes::NotesPanel,
     downloads: &'a mut downloads::Downloads,
     usage: &'a mut usage_window::UsageWindow,
@@ -247,6 +252,7 @@ impl Gfx {
             plugins: plugin_panel,
             limits: limits_panel,
             backdrop,
+            passwords: password_panel,
             notes: notes_panel,
             downloads,
             usage: usage_window,
@@ -302,6 +308,7 @@ impl Gfx {
         let mut limits_changed = false;
         chrome_state.editor_toggle = None;
         chrome_state.plugins_open = plugin_panel.open;
+        chrome_state.passwords_open = password_panel.open;
         chrome_state.notes_open = notes_panel.enabled().then_some(notes_panel.open);
         chrome_state.downloads_open = downloads.panel.open;
         chrome_state.downloads_progress = downloads.progress();
@@ -354,6 +361,7 @@ impl Gfx {
                 &theme.tokens
             };
             plugin_panel.show(ui, tokens);
+            password_panel.show(ui, tokens, browser.map(Browser::active));
             actions.extend(notes_panel.show(ui, tokens));
             downloads::panel::show(downloads, ui, tokens);
             let mut chrome_area = egui::Rect::NOTHING;
@@ -708,6 +716,8 @@ struct App {
     tokens_path: std::path::PathBuf,
     editor: Editor,
     plugin_panel: plugin_panel::PluginPanel,
+    /// Saved logins (see [`passwords`]).
+    passwords: passwords::panel::PasswordPanel,
     /// Export to note apps (see [`notes`]).
     notes: notes::NotesPanel,
     /// Bookmarks and history.
@@ -849,6 +859,13 @@ impl App {
 
     /// Carry out something the person asked for in the chrome or with a shortcut.
     fn apply(&mut self, action: Action) {
+        if action == Action::TogglePasswords {
+            self.passwords.toggle();
+            if let Some(gfx) = &self.gfx {
+                gfx.window.request_redraw();
+            }
+            return;
+        }
         if action == Action::ToggleDownloads {
             self.downloads.panel.toggle();
             if let Some(gfx) = &self.gfx {
@@ -926,6 +943,10 @@ impl App {
                 }
             }
             Action::Reload => browser.active().reload(),
+            Action::Zoom(step) => {
+                let webview = browser.active();
+                webview.set_page_zoom(step.apply(webview.page_zoom()));
+            }
             Action::Navigate(text) => {
                 if let Some(url) = address::parse(&text, self.search.as_ref()) {
                     println!("loading {}", shorten(url.as_str()));
@@ -966,6 +987,7 @@ impl App {
             | Action::ToggleLimits
             | Action::ToggleUsage
             | Action::TogglePlugins
+            | Action::TogglePasswords
             | Action::ToggleNotes
             | Action::CaptureNote
             | Action::ToggleDownloads
@@ -1164,6 +1186,7 @@ fn shortcut(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
             "r" => Some(Action::Reload),
             "e" if mods.shift_key() => Some(Action::ToggleEditor),
             "p" if mods.shift_key() => Some(Action::TogglePlugins),
+            "k" if mods.shift_key() => Some(Action::TogglePasswords),
             "s" if mods.shift_key() => Some(Action::ToggleNotes),
             // Ctrl+J, or Cmd+Shift+J on a Mac (Cmd+J is taken there), as in Chrome.
             "j" if mac == mods.shift_key() => Some(Action::ToggleDownloads),
@@ -1172,6 +1195,11 @@ fn shortcut(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
             // Cmd+H hides the app on a Mac, so history is Cmd+Y there, as in Safari.
             "h" if !mac && !mods.shift_key() => Some(Action::ShowLibrary(Section::History)),
             "y" if mac && !mods.shift_key() => Some(Action::ShowLibrary(Section::History)),
+            // Page zoom, as in other browsers: Ctrl/Cmd with +, - and 0. "=" is the
+            // unshifted + key on most keyboards.
+            "+" | "=" => Some(Action::Zoom(zoom::ZoomStep::In)),
+            "-" => Some(Action::Zoom(zoom::ZoomStep::Out)),
+            "0" => Some(Action::Zoom(zoom::ZoomStep::Reset)),
             "[" if mac => Some(Action::Back),
             "]" if mac => Some(Action::Forward),
             _ => None,
@@ -1259,6 +1287,10 @@ impl ApplicationHandler<AppEvent> for App {
         if let Some(due) = self.limits_due {
             next = Some(next.map_or(due, |n| n.min(due)));
         }
+        // Lock the passwords and empty the clipboard on time.
+        if let Some(due) = self.passwords.tick(Instant::now()) {
+            next = Some(next.map_or(due, |n| n.min(due)));
+        }
         event_loop.set_control_flow(match next {
             Some(due) => ControlFlow::WaitUntil(due),
             None => ControlFlow::Wait,
@@ -1300,6 +1332,12 @@ impl ApplicationHandler<AppEvent> for App {
                 if let Some(gfx) = &self.gfx
                     && self.backdrop.poll(gfx.egui_state.egui_ctx())
                 {
+                    gfx.window.request_redraw();
+                }
+            }
+            AppEvent::PasswordsWake => {
+                self.passwords.poll();
+                if let Some(gfx) = &self.gfx {
                     gfx.window.request_redraw();
                 }
             }
@@ -1415,6 +1453,7 @@ impl ApplicationHandler<AppEvent> for App {
                     self.limits_panel.save();
                 }
                 self.library.save(None);
+                self.passwords.shutdown();
                 self.downloads.shutdown();
                 println!("close requested, exiting");
                 event_loop.exit();
@@ -1495,6 +1534,7 @@ impl ApplicationHandler<AppEvent> for App {
                         plugins: &mut self.plugin_panel,
                         limits: &mut self.limits_panel,
                         backdrop: &mut self.backdrop,
+                        passwords: &mut self.passwords,
                         notes: &mut self.notes,
                         downloads: &mut self.downloads,
                         usage: &mut self.usage_window,
@@ -1605,6 +1645,12 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
             let proxy = event_loop.create_proxy();
             move || {
                 let _ = proxy.send_event(AppEvent::PluginJobDone);
+            }
+        }),
+        passwords: passwords::panel::PasswordPanel::new({
+            let proxy = event_loop.create_proxy();
+            move || {
+                let _ = proxy.send_event(AppEvent::PasswordsWake);
             }
         }),
         notes: notes::NotesPanel::new({
