@@ -72,6 +72,11 @@ pub struct Colors {
     pub tab_text_active: Color,
     /// Spinner shown while a page loads.
     pub loading_indicator: Color,
+    /// Meters in the Usage window: the filled part, the empty track behind it, and the
+    /// filled part once a limit is nearly reached.
+    pub usage_meter: Color,
+    pub usage_meter_track: Color,
+    pub usage_meter_high: Color,
     /// The star in the address bar when the page is bookmarked.
     pub bookmark_star: Color,
     /// A row in the bookmarks or history list under the pointer.
@@ -108,6 +113,9 @@ impl Default for Colors {
             tab_text: Color::rgb(0x8b, 0x8b, 0x99),
             tab_text_active: Color::rgb(0xff, 0xff, 0xff),
             loading_indicator: Color::rgb(0x7c, 0x9c, 0xff),
+            usage_meter: Color::rgb(0x7c, 0x9c, 0xff),
+            usage_meter_track: Color::rgb(0x2c, 0x2c, 0x35),
+            usage_meter_high: Color::rgb(0xff, 0xb4, 0x54),
             bookmark_star: Color::rgb(0xff, 0xcc, 0x4d),
             list_row_hover: Color::rgb(0x2c, 0x2c, 0x35),
         }
@@ -135,6 +143,9 @@ pub struct Sizes {
     pub nav_button: f32,
     /// Height of the address bar.
     pub address_bar_height: f32,
+    /// Width of the Usage window, and the thickness of its meters.
+    pub usage_window_width: f32,
+    pub usage_meter_height: f32,
     /// Width of the bookmarks and history panel.
     pub library_panel_width: f32,
 }
@@ -151,6 +162,8 @@ impl Default for Sizes {
             tab_min_width: 80.0,
             nav_button: 28.0,
             address_bar_height: 28.0,
+            usage_window_width: 320.0,
+            usage_meter_height: 6.0,
             library_panel_width: 320.0,
         }
     }
@@ -270,7 +283,7 @@ impl Tokens {
 
     /// Every number token with its name and allowed range (`min..=max`), for range checks
     /// now and for a visual editor later.
-    pub fn numbers(&self) -> [NumberToken; 37] {
+    pub fn numbers(&self) -> [NumberToken; 39] {
         let (s, p, r, f) = (&self.size, &self.spacing, &self.rounding, &self.font);
         let n = |name, value, min, max| NumberToken {
             name,
@@ -288,6 +301,13 @@ impl Tokens {
             n("size.tab_min_width", s.tab_min_width, 20.0, 2000.0),
             n("size.nav_button", s.nav_button, 8.0, 200.0),
             n("size.address_bar_height", s.address_bar_height, 8.0, 200.0),
+            n(
+                "size.usage_window_width",
+                s.usage_window_width,
+                200.0,
+                2000.0,
+            ),
+            n("size.usage_meter_height", s.usage_meter_height, 1.0, 40.0),
             n(
                 "size.library_panel_width",
                 s.library_panel_width,

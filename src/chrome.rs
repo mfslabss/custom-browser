@@ -44,6 +44,8 @@ pub enum Action {
     ToggleNotes,
     /// Read the page again for the Notes panel (for example after selecting text).
     CaptureNote,
+    /// Open or close the Usage window.
+    ToggleUsage,
     /// Bookmark the page in the selected tab, or remove its bookmark.
     ToggleBookmark,
     /// Show the bookmarks or history panel (or hide it, if it already shows that list).
@@ -80,6 +82,8 @@ pub struct ChromeState {
     pub regions: Vec<(Rect, Element)>,
     /// The Limits panel is open (its toolbar button shows as pressed).
     pub limits_open: bool,
+    /// The Usage window is open (its toolbar button shows as pressed).
+    pub usage_open: bool,
     /// Where the Theme button is this frame.
     pub editor_toggle: Option<Rect>,
     /// The bookmarks or history panel is open, showing this list.
@@ -363,6 +367,7 @@ pub fn toolbar(
         if limits_button.clicked() {
             actions.push(Action::ToggleLimits);
         }
+        actions.extend(crate::usage_window::toolbar_button(ui, t, state.usage_open));
         actions.extend(crate::plugin_panel::toolbar_button(
             ui,
             t,
