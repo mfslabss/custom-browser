@@ -277,7 +277,7 @@ to a setting", not "build it from scratch".
   | Type | Wallpaper Engine | Lively | What the browser shows |
   | --- | --- | --- | --- |
   | Picture / GIF | (rare) | Picture, GIF | The picture itself, full size (a GIF's first frame) |
-  | Video | Video | Video, video stream | Its **preview picture** for now |
+  | Video | Video | Video, video stream | Wallpaper Engine: **plays**, muted and looping, in a `--features media` build (see `docs/sound.md`); otherwise its preview picture. Lively: preview picture for now |
   | Web page | Web | Web, web audio | Its **preview picture** for now |
   | Scene | Scene | (none) | Its **preview picture**: scenes use Wallpaper Engine's own closed format, so only Wallpaper Engine can play them |
   | Program | Application | App, Unity, Godot | Its **preview picture**: these are programs only the wallpaper app should run |
@@ -296,13 +296,14 @@ to a setting", not "build it from scratch".
 
   `source` is `none`, `image` (with an `"image"` file path), `wallpaper-engine` or
   `lively`.
-- **Next step (planned): moving wallpapers.** Video and web wallpapers could really play
-  behind the browser: a web wallpaper as a hidden Servo page, a video through Servo's
-  `<video>` support (which needs Servo's GStreamer media build, a large extra download, so
-  it would be an optional build). Either way it must run at a low frame rate, pause when
-  the window is in the background or covered, and follow the resource limiter's caps,
-  because playing something all the time is the opposite of lightweight. Scene
-  wallpapers stay preview-only.
+- **Video wallpapers (Wallpaper Engine, `media` build only).** A wallpaper of type
+  Video plays as the background: muted, looping, 960 pixels wide (less with Blur) at 24
+  frames a second, decoded by GStreamer (`src/backdrop_video.rs`). The preview picture shows
+  until the first frame arrives and stays if the video can't play. The normal build has no
+  GStreamer and keeps showing the preview. Cost: every video frame redraws the window, so
+  expect some constant CPU while one plays; pick **None** or a still wallpaper to stop it.
+  Still to do: pause when the window is hidden, and web wallpapers (a hidden Servo page).
+  Scene wallpapers stay preview-only.
 - **Platforms:** Wallpaper Engine and Lively are Windows apps. The Wallpaper Engine lookup
   also checks the usual Steam folders on Linux (for Proton installs); the Picture source
   works everywhere.

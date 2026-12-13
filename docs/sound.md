@@ -39,6 +39,15 @@ sudo apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
    `C:\gstreamer\1.0\msvc_x86_64\bin` to your PATH and
    `C:\gstreamer\1.0\msvc_x86_64\lib\pkgconfig` to `PKG_CONFIG_PATH`.
 
+## Video wallpapers
+
+With this build, a Wallpaper Engine **video** wallpaper plays as the browser background
+(muted, looping). Pick it in the Theme panel's Wallpaper Engine list, or let the browser use
+the one selected in Wallpaper Engine. Test without Steam: put a `project.json`
+(`{"title":"t","type":"Video","file":"video.webm","preview":"preview.jpg"}`) and those two
+files in a folder, and a `settings/backdrop.json` with
+`{"source":"wallpaper-engine","item":"<folder>/project.json"}`.
+
 ## Notes
 
 - Playing adds little memory: the whole browser sat at about 354 MB idle and 358 MB while

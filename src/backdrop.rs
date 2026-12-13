@@ -101,7 +101,7 @@ impl Settings {
 
 /// What a finished loading job sends back: the picture (none for colours only) and a
 /// sentence for the theme editor, or why it failed.
-type Loaded = Result<(Option<Picture>, String), String>;
+type Loaded = Result<(Option<Picture>, String, Option<PathBuf>), String>;
 
 /// The backdrop as the running browser sees it: its settings, the picture on the GPU, and
 /// the loading job, if one is running.
@@ -111,6 +111,9 @@ pub struct Backdrop {
     /// What the theme editor says about the backdrop: a note, or what went wrong.
     pub status: Result<String, String>,
     texture: Option<egui::TextureHandle>,
+    /// The playing video wallpaper, if there is one (`media` builds only).
+    #[cfg(feature = "media")]
+    video: Option<crate::backdrop_video::Player>,
     pending: Option<Receiver<Loaded>>,
     /// The blur the current picture was made with, and the one wanted now.
     loaded_blur: f32,
@@ -136,6 +139,8 @@ impl Backdrop {
             path,
             status,
             texture: None,
+            #[cfg(feature = "media")]
+            video: None,
             pending: None,
             loaded_blur: 0.0,
             wanted_blur: 0.0,
@@ -146,7 +151,15 @@ impl Backdrop {
 
     /// A picture is showing.
     pub fn has_picture(&self) -> bool {
-        self.texture.is_some()
+        self.texture.is_some() || self.has_video()
+    }
+
+    /// A video wallpaper is playing.
+    fn has_video(&self) -> bool {
+        #[cfg(feature = "media")]
+        return self.video.is_some();
+        #[cfg(not(feature = "media"))]
+        false
     }
 
     /// A picture is being found or decoded.
@@ -164,6 +177,10 @@ impl Backdrop {
         self.again = false;
         if self.settings.source == Source::None {
             self.texture = None;
+            #[cfg(feature = "media")]
+            {
+                self.video = None;
+            }
             self.status = Ok(String::new());
             return;
         }
@@ -174,8 +191,10 @@ impl Backdrop {
             .name("backdrop".to_owned())
             .spawn(move || {
                 let loaded = find(&settings).and_then(|found| match found {
-                    None => Ok((None, String::new())),
-                    Some(found) => decode(&found.image, blur).map(|p| (Some(p), found.note)),
+                    None => Ok((None, String::new(), None)),
+                    Some(found) => {
+                        decode(&found.image, blur).map(|p| (Some(p), found.note, found.video))
+                    }
                 });
                 let _ = tx.send(loaded);
                 wake();
@@ -218,15 +237,34 @@ impl Backdrop {
     /// Pick up a finished job and put its picture on the GPU. Returns true when something
     /// changed, so the window should be redrawn.
     pub fn poll(&mut self, ctx: &egui::Context) -> bool {
+        #[cfg(feature = "media")]
+        let new_frame = self.video.as_ref().is_some_and(|v| v.has_new_frame());
+        #[cfg(not(feature = "media"))]
+        let new_frame = false;
         let Some(rx) = &self.pending else {
-            return false;
+            return new_frame;
         };
         let Ok(loaded) = rx.try_recv() else {
-            return false;
+            return new_frame;
         };
         self.pending = None;
         match loaded {
-            Ok((picture, note)) => {
+            Ok((picture, note, _video)) => {
+                #[cfg(feature = "media")]
+                {
+                    // Drop the old video first; start the new one if the wallpaper has one.
+                    self.video = None;
+                    if let Some(file) = &_video {
+                        match crate::backdrop_video::Player::start(
+                            file,
+                            self.loaded_blur,
+                            self.wake.clone(),
+                        ) {
+                            Ok(player) => self.video = Some(player),
+                            Err(e) => eprintln!("backdrop video: {e}"),
+                        }
+                    }
+                }
                 self.texture = picture.map(|p| {
                     let image = egui::ColorImage::from_rgba_unmultiplied(p.size, &p.rgba);
                     ctx.load_texture("backdrop", image, egui::TextureOptions::LINEAR)
@@ -239,6 +277,10 @@ impl Backdrop {
             Err(e) => {
                 eprintln!("backdrop: {e}");
                 self.texture = None;
+                #[cfg(feature = "media")]
+                {
+                    self.video = None;
+                }
                 self.status = Err(e);
             }
         }
@@ -250,7 +292,7 @@ impl Backdrop {
 
     /// Paint the background behind everything: the theme's gradient, then the picture
     /// (filling the window, cropped to keep its shape) with the dimming colour over it.
-    pub fn paint(&self, ctx: &egui::Context, t: &Tokens) {
+    pub fn paint(&mut self, ctx: &egui::Context, t: &Tokens) {
         let rect = ctx.content_rect();
         let painter = ctx.layer_painter(egui::LayerId::background());
         let (top, bottom) = (
@@ -265,6 +307,19 @@ impl Backdrop {
         mesh.add_triangle(0, 1, 2);
         mesh.add_triangle(0, 2, 3);
         painter.add(mesh);
+        #[cfg(feature = "media")]
+        if let Some(video) = &mut self.video
+            && let Some(texture) = video.texture(ctx)
+        {
+            painter.image(
+                texture.id(),
+                rect,
+                cover_uv(texture.resolution_vec2(), rect.size()),
+                egui::Color32::WHITE,
+            );
+            painter.rect_filled(rect, 0.0, egui::Color32::from(t.color.backdrop_dim));
+            return;
+        }
         if let Some(texture) = &self.texture {
             painter.image(
                 texture.id(),
@@ -294,6 +349,9 @@ fn cover_uv(picture: egui::Vec2, area: egui::Vec2) -> egui::Rect {
 pub struct Found {
     pub image: PathBuf,
     pub note: String,
+    /// A video file to play over the picture (Wallpaper Engine video wallpapers). Only
+    /// played in a build with the `media` feature; otherwise the picture stays.
+    pub video: Option<PathBuf>,
 }
 
 /// `cargo run -- backdrop check`: print where the background picture is looked for, so a
@@ -327,6 +385,7 @@ pub fn find(settings: &Settings) -> Result<Option<Found>, String> {
                 return Err(format!("{} was not found", image.display()));
             }
             Ok(Some(Found {
+                video: None,
                 note: format!("Showing {}", file_name(&image)),
                 image,
             }))
@@ -403,6 +462,16 @@ pub fn decode(path: &Path, blur: f32) -> Result<Picture, String> {
     Ok(Picture {
         size: [rgba.width() as usize, rgba.height() as usize],
         rgba: rgba.into_raw(),
+    })
+}
+
+/// Video files the backdrop can play.
+fn is_video(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        matches!(
+            e.to_ascii_lowercase().as_str(),
+            "mp4" | "webm" | "mkv" | "mov" | "m4v" | "avi" | "ogv"
+        )
     })
 }
 
@@ -645,6 +714,7 @@ pub mod wallpaper_engine {
             // A plain picture needs no project: show it.
             if is_picture(file) {
                 return Ok(Found {
+                    video: None,
                     note: format!("Showing {} from Wallpaper Engine.", file_name(file)),
                     image: file.to_owned(),
                 });
@@ -669,6 +739,7 @@ pub mod wallpaper_engine {
             && file.is_file()
         {
             return Ok(Found {
+                video: None,
                 note: format!("Showing \"{title}\" from Wallpaper Engine."),
                 image: file,
             });
@@ -683,14 +754,34 @@ pub mod wallpaper_engine {
             )
             .find(|p| is_picture(p) && p.is_file())
             .ok_or_else(|| format!("\"{title}\" has no preview picture to show"))?;
+        // A video wallpaper plays when this build has the media feature.
+        let video = field(&info, "file")
+            .map(|f| folder.join(f))
+            .filter(|f| kind == "video" && is_video(f) && f.is_file());
+        if let Some(video) = video {
+            let playing = cfg!(feature = "media");
+            return Ok(Found {
+                note: if playing {
+                    format!("Playing \"{title}\" (video wallpaper, muted, looping).")
+                } else {
+                    format!(
+                        "Showing the preview picture of \"{title}\". It is a video wallpaper; \
+                         build the browser with `--features media` to play it."
+                    )
+                },
+                image: preview,
+                video: playing.then_some(video),
+            });
+        }
         let why = match kind.as_str() {
-            "video" => "a video wallpaper; videos don't play yet",
+            "video" => "a video wallpaper the browser can't play",
             "scene" => "a scene wallpaper, which only Wallpaper Engine can play",
             "web" => "a web wallpaper; animated ones don't play yet",
             "application" => "a program wallpaper, which only Wallpaper Engine can run",
             _ => "a wallpaper type the browser can't play",
         };
         Ok(Found {
+            video: None,
             note: format!(
                 "Showing the preview picture of \"{title}\" ({why}). Previews are small, \
                  so a little blur looks best."
@@ -982,6 +1073,7 @@ pub mod lively {
             && file.is_file()
         {
             return Ok(Found {
+                video: None,
                 note: format!("Showing \"{title}\" from Lively."),
                 image: file,
             });
@@ -998,6 +1090,7 @@ pub mod lively {
             _ => "a wallpaper type only Lively can play",
         };
         Ok(Found {
+            video: None,
             note: format!("Showing the preview picture of \"{title}\" ({why})."),
             image: still,
         })
