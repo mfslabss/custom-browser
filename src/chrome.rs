@@ -41,6 +41,8 @@ pub enum Action {
     ToggleLimits,
     /// Open or close the Plugins panel.
     TogglePlugins,
+    /// Open or close the Usage window.
+    ToggleUsage,
     /// Bookmark the page in the selected tab, or remove its bookmark.
     ToggleBookmark,
     /// Show the bookmarks or history panel (or hide it, if it already shows that list).
@@ -74,6 +76,8 @@ pub struct ChromeState {
     pub regions: Vec<(Rect, Element)>,
     /// The Limits panel is open (its toolbar button shows as pressed).
     pub limits_open: bool,
+    /// The Usage window is open (its toolbar button shows as pressed).
+    pub usage_open: bool,
     /// Where the Theme button is this frame.
     pub editor_toggle: Option<Rect>,
     /// The bookmarks or history panel is open, showing this list.
@@ -381,7 +385,7 @@ pub fn toolbar(
         ui.add_space(t.spacing.item_x);
 
         // The panel buttons sit at the right; the address bar takes the room between.
-        const PANEL_BUTTONS: f32 = 5.0;
+        const PANEL_BUTTONS: f32 = 6.0;
         let item = ui.spacing().item_spacing.x;
         let right = PANEL_BUTTONS * (side + item) + t.spacing.item_x;
         let bar_width = (ui.available_width() - right).max(120.0);
@@ -421,6 +425,7 @@ pub fn toolbar(
         if limits_button.clicked() {
             actions.push(Action::ToggleLimits);
         }
+        actions.extend(crate::usage_window::toolbar_button(ui, t, state.usage_open));
         actions.extend(crate::plugin_panel::toolbar_button(
             ui,
             t,

@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+# Read-only access: CI only reads the code, so pull requests cannot use it to change the repo.
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   # No debug info in CI builds: Servo's debug info nearly fills the Linux runner's disk,

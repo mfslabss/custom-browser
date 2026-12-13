@@ -18,6 +18,7 @@ pub enum Icon {
     History,
     Theme,
     Limits,
+    Usage,
     Plugins,
 }
 
@@ -107,6 +108,12 @@ pub fn paint(painter: &Painter, rect: Rect, size: f32, icon: Icon, color: Color3
             line(arc(0.5, 0.62, 0.36, PI, 2.0 * PI));
             line(vec![p(0.5, 0.62), p(0.7, 0.4)]);
             painter.circle_filled(p(0.5, 0.62), 0.07 * size, color);
+        }
+        Icon::Usage => {
+            // A small bar chart.
+            for (x, top) in [(0.25, 0.55), (0.5, 0.25), (0.75, 0.42)] {
+                line(vec![p(x, 0.82), p(x, top)]);
+            }
         }
         Icon::Plugins => {
             // Four rounded squares, like an app grid.

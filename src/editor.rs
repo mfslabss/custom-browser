@@ -40,6 +40,8 @@ pub enum Element {
     ListRow,
     /// The app background, seen on the new-tab page and behind the tabs.
     Backdrop,
+    /// The Usage window (picked with its Style button rather than by clicking).
+    UsageWindow,
 }
 
 impl Element {
@@ -60,6 +62,7 @@ impl Element {
             Self::LibraryPanel => "Library",
             Self::ListRow => "Row",
             Self::Backdrop => "Background",
+            Self::UsageWindow => "Usage",
         }
     }
 
@@ -180,6 +183,19 @@ impl Element {
                 ("Opacity", "backdrop.chrome_opacity"),
                 ("Shadow", "color.shadow"),
                 ("Softness", "size.shadow_blur"),
+            ],
+            Self::UsageWindow => &[
+                ("Background", "color.panel_background"),
+                ("Meter", "color.usage_meter"),
+                ("Track", "color.usage_meter_track"),
+                ("High", "color.usage_meter_high"),
+                ("Text", "color.text"),
+                ("Heading", "color.text_strong"),
+                ("Detail", "color.text_weak"),
+                ("Width", "size.usage_window_width"),
+                ("Thickness", "size.usage_meter_height"),
+                ("Padding", "spacing.window_padding"),
+                ("Corners", "rounding.window"),
             ],
         }
     }
@@ -363,6 +379,8 @@ impl Editor {
                             .collect();
                         changed |= self.token_rows(ui, "all", tokens, &rows);
                     });
+                ui.add_space(8.0);
+                crate::guides::section(ui);
             });
         if changed {
             self.changed_at = Some(Instant::now());
@@ -560,7 +578,7 @@ mod tests {
     use super::*;
     use crate::theme::Tokens;
 
-    const ALL: [Element; 15] = [
+    const ALL: [Element; 16] = [
         Element::TabStrip,
         Element::Tab,
         Element::SelectedTab,
@@ -576,6 +594,7 @@ mod tests {
         Element::LibraryPanel,
         Element::ListRow,
         Element::Backdrop,
+        Element::UsageWindow,
     ];
 
     /// Every part's names are single words, not repeated within the part, and every token

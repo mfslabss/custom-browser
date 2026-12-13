@@ -23,6 +23,7 @@ mod catalog;
 mod chrome;
 mod editor;
 mod frame_stats;
+mod guides;
 mod history;
 mod input;
 mod library;
@@ -34,6 +35,7 @@ mod search;
 mod start_page;
 mod store;
 mod theme;
+mod usage_window;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -127,6 +129,7 @@ struct SidePanels<'a> {
     limits: &'a mut limits::panel::LimitsPanel,
     /// The app background, drawn behind everything (and edited in the theme editor).
     backdrop: &'a mut backdrop::Backdrop,
+    usage: &'a mut usage_window::UsageWindow,
 }
 
 /// What happened during one call to [`Gfx::render`].
@@ -135,6 +138,8 @@ struct FrameReport {
     presented: bool,
     /// A new Servo frame with more than one colour in it was uploaded.
     new_page_content: bool,
+    /// A new Servo frame was uploaded (counted by the Usage window).
+    new_page_frame: bool,
     /// What the person clicked or typed in the chrome.
     actions: Vec<Action>,
     /// A token was changed in the theme editor.
@@ -234,6 +239,7 @@ impl Gfx {
             plugins: plugin_panel,
             limits: limits_panel,
             backdrop,
+            usage: usage_window,
         } = panels;
         // A tab with nothing loaded shows the new-tab page instead of Servo's blank page.
         let blank = browser.is_some_and(|b| start_page::shows_for(b.active().url().as_ref()));
@@ -256,6 +262,7 @@ impl Gfx {
                 report.new_page_content = self.page_content_seen;
             }
             self.upload_page(size);
+            report.new_page_frame = true;
             self.stats.page_frame(times, upload_start.elapsed());
         }
 
@@ -281,10 +288,11 @@ impl Gfx {
         chrome_state.regions.clear();
         chrome_state.editing = editor.open;
         chrome_state.limits_open = limits_panel.open;
+        chrome_state.usage_open = usage_window.open;
         let mut limits_changed = false;
         chrome_state.editor_toggle = None;
         chrome_state.plugins_open = plugin_panel.open;
-        let output = ctx.run_ui(raw_input, |ui| {
+        let mut output = ctx.run_ui(raw_input, |ui| {
             backdrop.paint(ui.ctx(), &theme.tokens);
             if editor.open {
                 // The editor keeps egui's own dark look rather than the tokens, so it stays
@@ -444,6 +452,17 @@ impl Gfx {
                 ui.ctx()
                     .set_cursor_icon(input::cursor_icon(browser.active().cursor()));
             }
+            // The Usage window floats over the page.
+            if usage_window.show(
+                ui.ctx(),
+                page_rect,
+                &theme.tokens,
+                browser,
+                &limits_panel.limits,
+                editor.open,
+            ) {
+                editor.selected = Some(editor::Element::UsageWindow);
+            }
             // In edit mode, clicks on the tabs and toolbar pick a part to edit.
             if editor.open
                 && editor.pick_layer(
@@ -458,6 +477,7 @@ impl Gfx {
                 actions.push(Action::ToggleEditor);
             }
         });
+        open_links_in_tabs(&mut output.platform_output, &mut actions);
         self.egui_state
             .handle_platform_output(&self.window, output.platform_output);
         // When egui wants to draw again by itself (a spinner turning, the text cursor
@@ -613,6 +633,21 @@ impl Gfx {
     }
 }
 
+/// Links clicked in the browser's own panels (such as the guides in the Theme editor)
+/// open in a new tab of this browser, instead of in the system's default browser.
+fn open_links_in_tabs(output: &mut egui::PlatformOutput, actions: &mut Vec<Action>) {
+    output.commands.retain(|command| match command {
+        egui::OutputCommand::OpenUrl(link) => {
+            actions.push(Action::Open {
+                url: link.url.clone(),
+                new_tab: true,
+            });
+            false
+        }
+        _ => true,
+    });
+}
+
 /// Keep long URLs (such as the built-in data: page) readable in the toolbar.
 fn shorten(url: &str) -> String {
     const MAX: usize = 80;
@@ -640,8 +675,10 @@ struct App {
     proxy: EventLoopProxy<AppEvent>,
     /// CPU, memory and frame-rate limits, and the panel that changes them (see [`limits`]).
     limits_panel: limits::panel::LimitsPanel,
-    /// Reads memory and CPU use for the window title.
+    /// Reads memory and CPU use for the window title and the Usage window.
     meter: limits::usage::Meter,
+    /// The floating window that shows live usage (see [`usage_window`]).
+    usage_window: usage_window::UsageWindow,
     /// When to next check for tabs to put to sleep and update the usage readout.
     limits_due: Option<Instant>,
     /// The window is minimised or fully covered.
@@ -801,6 +838,17 @@ impl App {
             }
             return;
         }
+        if action == Action::ToggleUsage {
+            self.usage_window.toggle();
+            // Take the first reading straight away rather than in 2 seconds.
+            self.limits_due = self
+                .limits_interval()
+                .map(|every| Instant::now() + every.min(Duration::from_millis(100)));
+            if let Some(gfx) = &self.gfx {
+                gfx.window.request_redraw();
+            }
+            return;
+        }
         if action == Action::ToggleLimits {
             self.limits_panel.toggle();
             if !self.limits_panel.open && self.limits_panel.save_due().is_some() {
@@ -865,6 +913,7 @@ impl App {
             // Handled in `apply_library` and above.
             Action::ToggleEditor
             | Action::ToggleLimits
+            | Action::ToggleUsage
             | Action::TogglePlugins
             | Action::ToggleBookmark
             | Action::ShowLibrary(_)
@@ -892,7 +941,7 @@ impl App {
     /// fresh, otherwise once a minute to put idle tabs to sleep, or never.
     fn limits_interval(&self) -> Option<Duration> {
         let limits = &self.limits_panel.limits;
-        if limits.show_usage_in_title || self.limits_panel.open {
+        if limits.show_usage_in_title || self.limits_panel.open || self.usage_window.open {
             Some(Duration::from_secs(2))
         } else {
             limits.sleep_after().map(|_| Duration::from_secs(60))
@@ -907,10 +956,15 @@ impl App {
         browser.sleep_idle_tabs();
         let Some(gfx) = &self.gfx else { return };
         let panel = &mut self.limits_panel;
-        if !panel.limits.show_usage_in_title && !panel.open {
+        if !panel.limits.show_usage_in_title && !panel.open && !self.usage_window.open {
             return;
         }
-        let Some(usage) = self.meter.read() else {
+        let usage = self.meter.read();
+        if self.usage_window.open {
+            self.usage_window.tick(usage, browser);
+            gfx.window.request_redraw();
+        }
+        let Some(usage) = usage else {
             return;
         };
         let fps = match browser.pacer().fps() {
@@ -1051,6 +1105,7 @@ fn shortcut(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
             "t" => Some(Action::NewTab),
             "w" => Some(Action::CloseActiveTab),
             "l" if mods.shift_key() => Some(Action::ToggleLimits),
+            "u" if mods.shift_key() => Some(Action::ToggleUsage),
             "l" => Some(Action::FocusAddressBar),
             "r" => Some(Action::Reload),
             "e" if mods.shift_key() => Some(Action::ToggleEditor),
@@ -1354,6 +1409,7 @@ impl ApplicationHandler<AppEvent> for App {
                         plugins: &mut self.plugin_panel,
                         limits: &mut self.limits_panel,
                         backdrop: &mut self.backdrop,
+                        usage: &mut self.usage_window,
                     },
                     &tokens_file,
                     &mut self.chrome,
@@ -1368,6 +1424,8 @@ impl ApplicationHandler<AppEvent> for App {
                     let frame = Duration::from_secs(1) / self.limits_panel.limits.front_fps();
                     Instant::now() + delay.max(frame)
                 });
+                self.usage_window
+                    .count_frame(report.presented, report.new_page_frame);
                 if report.presented && report.new_page_content && !self.page_drawn {
                     self.page_drawn = true;
                     println!("first Servo frame drawn in the window");
@@ -1438,6 +1496,7 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
         proxy: event_loop.create_proxy(),
         limits_panel: limits::panel::LimitsPanel::new(limits, limits_path),
         meter: limits::usage::Meter::default(),
+        usage_window: usage_window::UsageWindow::default(),
         limits_due: None,
         window_occluded: false,
         chrome_repaint_at: None,
