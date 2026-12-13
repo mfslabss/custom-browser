@@ -29,6 +29,7 @@ mod limits;
 mod page_context;
 mod plugin_panel;
 mod plugins;
+mod popups;
 mod search;
 mod store;
 mod theme;
@@ -52,15 +53,14 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{Window, WindowId};
 
-/// Page shown when no URL is given. A data: URL needs no network, so CI can check it.
-const DEFAULT_PAGE: &str = "data:text/html,<!DOCTYPE html><html><head><title>Hello from Servo</title>\
-<style>body{font-family:sans-serif;margin:0;padding:2em;background:linear-gradient(135deg,%23fde68a,%23f472b6);min-height:100vh}\
-h1{color:%231e1b4b}</style></head><body><h1>Hello from Servo</h1>\
-<p>This page is laid out and painted by Servo, then shown inside the egui window.</p>\
-<ul><li>HTML and CSS by Servo</li><li>Chrome by egui</li><li>Window by winit</li></ul>\
-<p>Type an address or a search in the bar above and press Enter. Try <a href=\"https://servo.org/\">servo.org</a>.</p>\
-<form action=\"http://search.invalid/\"><input name=\"q\" placeholder=\"Search the web\" style=\"font-size:1.1em;padding:.4em\">\
- <button style=\"font-size:1.1em;padding:.4em\">Search</button></form></body></html>";
+/// Page shown when no URL is given: plain and quiet, in the chrome's own colours. A data:
+/// URL needs no network, so CI can check it.
+const DEFAULT_PAGE: &str = "data:text/html,<!DOCTYPE html><html><head><title>Start</title>\
+<style>html{color-scheme:dark}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;\
+background:%2316161b;color:%238b8b99;font-family:system-ui,sans-serif;font-size:15px}\
+h1{margin:0 0 .4em;color:%23d4d4dc;font-weight:500;font-size:22px}</style></head>\
+<body><div style=\"text-align:center\"><h1>Ready</h1>\
+<p>Type an address or a search in the bar above.</p></div></body></html>";
 
 /// What a new tab shows.
 const NEW_TAB_PAGE: &str = "about:blank";
@@ -119,6 +119,7 @@ struct PageTexture {
 struct SidePanels<'a> {
     plugins: &'a mut plugin_panel::PluginPanel,
     limits: &'a mut limits::panel::LimitsPanel,
+    popups: &'a mut popups::Popups,
 }
 
 /// What happened during one call to [`Gfx::render`].
@@ -133,6 +134,8 @@ struct FrameReport {
     tokens_changed: bool,
     /// A limit was changed in the Limits panel.
     limits_changed: bool,
+    /// A page switch (dropdowns, pop-ups, experimental features) was changed.
+    pages_changed: bool,
     /// egui asked to draw again after this long.
     repaint_in: Option<Duration>,
 }
@@ -224,6 +227,7 @@ impl Gfx {
         let SidePanels {
             plugins: plugin_panel,
             limits: limits_panel,
+            popups,
         } = panels;
         let mut report = FrameReport::default();
         let ctx = self.egui_state.egui_ctx().clone();
@@ -270,6 +274,7 @@ impl Gfx {
         chrome_state.editing = editor.open;
         chrome_state.limits_open = limits_panel.open;
         let mut limits_changed = false;
+        let mut pages_changed = false;
         chrome_state.editor_toggle = None;
         chrome_state.plugins_open = plugin_panel.open;
         let output = ctx.run_ui(raw_input, |ui| {
@@ -303,7 +308,13 @@ impl Gfx {
                     .min_size(300.0)
                     .show(ui, |ui| {
                         ui.set_style(style);
-                        limits_changed = limits_panel.panel(ui);
+                        // Long panel: scrolls when the window is short.
+                        egui::ScrollArea::vertical()
+                            .auto_shrink(false)
+                            .show(ui, |ui| {
+                                limits_changed = limits_panel.panel(ui);
+                                pages_changed = popups::ui::settings_section(ui, popups);
+                            });
                     });
             }
             let tokens = &theme.tokens;
@@ -394,6 +405,10 @@ impl Gfx {
                         }
                     }
                 });
+            // Dropdown lists and dialogs the page is waiting on, over the page.
+            if let Some(browser) = browser {
+                popups::ui::show(ui, popups, browser, page_rect);
+            }
             // Over the page, show the pointer shape the page asks for (a hand over links,
             // a text cursor over text).
             let over_page = ui
@@ -431,6 +446,7 @@ impl Gfx {
         report.actions = actions;
         report.tokens_changed = tokens_changed;
         report.limits_changed = limits_changed;
+        report.pages_changed = pages_changed;
 
         let ppp = output.pixels_per_point;
         self.page_rect = egui::Rect::from_min_max(
@@ -599,6 +615,8 @@ struct App {
     proxy: EventLoopProxy<AppEvent>,
     /// CPU, memory and frame-rate limits, and the panel that changes them (see [`limits`]).
     limits_panel: limits::panel::LimitsPanel,
+    /// Dropdown lists and page dialogs, and their switches (see [`popups`]).
+    popups: popups::Popups,
     /// Reads memory and CPU use for the window title.
     meter: limits::usage::Meter,
     /// When to next check for tabs to put to sleep and update the usage readout.
@@ -652,10 +670,19 @@ impl App {
     }
 
     fn pointer_over_page(&self) -> bool {
-        self.gfx.as_ref().is_some_and(|gfx| {
-            gfx.page_rect
-                .contains(egui::pos2(self.cursor.x as f32, self.cursor.y as f32))
-        })
+        !self.page_covered()
+            && self.gfx.as_ref().is_some_and(|gfx| {
+                gfx.page_rect
+                    .contains(egui::pos2(self.cursor.x as f32, self.cursor.y as f32))
+            })
+    }
+
+    /// A dropdown list or dialog is open over the selected tab's page, so the page gets no
+    /// mouse or keyboard input until it is answered.
+    fn page_covered(&self) -> bool {
+        self.browser
+            .as_ref()
+            .is_some_and(|b| self.popups.covers_page(b.active().id()))
     }
 
     /// Write the tokens changed in the theme editor to the tokens file.
@@ -1049,6 +1076,7 @@ impl ApplicationHandler<AppEvent> for App {
             self.url.clone(),
             gfx.initial_page_size(&self.theme.tokens),
             self.limits_panel.limits.clone(),
+            &self.popups.settings,
         ) {
             Ok(browser) => self.browser = Some(browser),
             Err(err) => return self.fail(event_loop, format!("failed to start Servo: {err}")),
@@ -1165,6 +1193,7 @@ impl ApplicationHandler<AppEvent> for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        let page_covered = self.page_covered();
         let Some(gfx) = self.gfx.as_mut() else { return };
         if let Some(browser) = &self.browser {
             browser.spin();
@@ -1177,7 +1206,7 @@ impl ApplicationHandler<AppEvent> for App {
                 self.apply(action);
                 return;
             }
-            if !gfx.text_edit_focused {
+            if !gfx.text_edit_focused && !page_covered {
                 if let Some(browser) = &self.browser {
                     browser.send_input(input::keyboard(key, self.modifiers));
                 }
@@ -1283,6 +1312,17 @@ impl ApplicationHandler<AppEvent> for App {
                 self.record_history();
                 let Some(gfx) = self.gfx.as_mut() else { return };
                 let tokens_file = self.tokens_path.display().to_string();
+                if let Some(browser) = &self.browser {
+                    self.popups.receive(browser.take_popups());
+                    if let Some((tab, (x, y))) = self.popups.take_reopen()
+                        && tab == browser.active().id()
+                    {
+                        let at = DevicePoint::new(x, y);
+                        for state in [ElementState::Pressed, ElementState::Released] {
+                            browser.send_input(input::mouse_button(state, MouseButton::Left, at));
+                        }
+                    }
+                }
                 let report = gfx.render(
                     self.browser.as_ref(),
                     &self.library,
@@ -1291,6 +1331,7 @@ impl ApplicationHandler<AppEvent> for App {
                     SidePanels {
                         plugins: &mut self.plugin_panel,
                         limits: &mut self.limits_panel,
+                        popups: &mut self.popups,
                     },
                     &tokens_file,
                     &mut self.chrome,
@@ -1310,6 +1351,12 @@ impl ApplicationHandler<AppEvent> for App {
                 }
                 if limits_changed {
                     self.limits_changed();
+                }
+                if report.pages_changed {
+                    self.popups.save();
+                    if let Some(browser) = &self.browser {
+                        browser.set_page_settings(&self.popups.settings);
+                    }
                 }
                 for action in report.actions {
                     self.apply(action);
@@ -1364,6 +1411,12 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
     }
     println!("limits: {}", limits.summary());
 
+    let pages_path = popups::settings_path();
+    let (pages, pages_error) = popups::load(&pages_path);
+    if let Some(err) = pages_error {
+        eprintln!("pages: {err}");
+    }
+
     let event_loop = EventLoop::<AppEvent>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let proxy = event_loop.create_proxy();
@@ -1373,6 +1426,7 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
     let mut app = App {
         proxy: event_loop.create_proxy(),
         limits_panel: limits::panel::LimitsPanel::new(limits, limits_path),
+        popups: popups::Popups::new(pages, pages_path),
         meter: limits::usage::Meter::default(),
         limits_due: None,
         window_occluded: false,

@@ -77,6 +77,28 @@ The window title shows the browser's memory and CPU use (switch it off in the pa
 use a different limits file, set the `CUSTOM_BROWSER_LIMITS` environment variable to its
 path.
 
+## Dropdowns and page pop-ups
+
+Dropdown lists in pages (`<select>`) open as a list under the box, and the small boxes
+pages can ask for are drawn over the page: messages (`alert`), OK/Cancel questions
+(`confirm`), text questions (`prompt`, with OK and Cancel buttons) and "Leave this page?"
+(Stay or Leave). Each box says which site it comes from, so it can't pass for the
+browser's own question. A page that shows too many boxes in a row is blocked on its own,
+and from the second box on you can tick "Don't let this page show more pop-ups"; the
+blocked note at the top right has an "Allow again" button.
+
+The switches are in the **Pages** section at the bottom of the Limits panel and saved to
+[`settings/pages.json`](settings/pages.json) (or the file named by `CUSTOM_BROWSER_PAGES`):
+
+- **Open dropdown lists** and **Show page pop-ups**: on by default. Off: dropdowns do
+  nothing and boxes are never shown (answered Cancel; leaving a page is always allowed).
+- **Experimental web features**: off by default. Turns on features Servo calls
+  experimental (lazy-loading pictures, offline web-app storage, script-made fonts and
+  animations, newer CSS layout, editor buttons). Some sites work better; a few pages may
+  look wrong or crash their tab. Applies to pages loaded afterwards.
+
+`test-pages/popups.html` has one of each to try.
+
 ## Choosing the search engine
 
 Searches from the address bar and the start page's box go through the browser's own
