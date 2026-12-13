@@ -18,6 +18,11 @@ Thumbs.db
 
 # Local env
 .env
+.env.*
+
+# Keys and certificates
+*.pem
+*.key
 
 # Your bookmarks and history (made when the browser runs)
 /data/
