@@ -70,6 +70,8 @@ struct Delegate {
     playing: RefCell<HashSet<WebViewId>>,
     /// Pages that finished loading or changed their title, for history.
     page_events: RefCell<Vec<PageEvent>>,
+    /// Dropdowns and dialogs pages asked for, for [`crate::popups`].
+    popups: RefCell<Vec<crate::popups::Incoming>>,
     /// Scripts added to every page (the download-link catcher).
     user_content: Rc<UserContentManager>,
     /// Downloads asked for by the tabs, for [`crate::downloads`].
@@ -158,6 +160,31 @@ impl WebViewDelegate for Delegate {
         } else {
             request.allow();
         }
+    }
+
+    fn show_embedder_control(&self, webview: WebView, control: servo::EmbedderControl) {
+        let url = webview.url();
+        self.popups.borrow_mut().push(crate::popups::Incoming::Show(
+            webview.id(),
+            url,
+            Box::new(control),
+        ));
+        self.window.request_redraw();
+    }
+
+    fn hide_embedder_control(&self, _webview: WebView, id: servo::EmbedderControlId) {
+        self.popups
+            .borrow_mut()
+            .push(crate::popups::Incoming::Hide(id));
+        self.window.request_redraw();
+    }
+
+    fn request_unload(&self, webview: WebView, request: servo::AllowOrDenyRequest) {
+        let url = webview.url();
+        self.popups
+            .borrow_mut()
+            .push(crate::popups::Incoming::Leave(webview.id(), url, request));
+        self.window.request_redraw();
     }
 
     fn load_web_resource(&self, _webview: WebView, load: WebResourceLoad) {
@@ -331,6 +358,7 @@ impl Browser {
         url: Url,
         size: PhysicalSize<u32>,
         limits: Limits,
+        pages: &crate::popups::PageSettings,
     ) -> Result<Self, String> {
         let rendering_context = Rc::new(PageRenderingContext::new(size, Renderer::from_env())?);
         rendering_context
@@ -343,6 +371,7 @@ impl Browser {
 
         let mut prefs = servo::Preferences::default();
         limits.apply_to(&mut prefs);
+        pages.apply_to(&mut prefs);
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
         let servo = ServoBuilder::default()
             .opts(servo_opts())
@@ -365,6 +394,7 @@ impl Browser {
             searches: RefCell::new(Vec::new()),
             playing: RefCell::new(HashSet::new()),
             page_events: RefCell::new(Vec::new()),
+            popups: RefCell::new(Vec::new()),
             user_content,
             downloads: RefCell::new(Vec::new()),
             page_messages: RefCell::new(downloads::PageMessages::default()),
@@ -430,6 +460,19 @@ impl Browser {
     /// Pages that loaded or changed title since the last call, in order, for history.
     pub fn take_page_events(&self) -> Vec<PageEvent> {
         std::mem::take(&mut *self.delegate.page_events.borrow_mut())
+    }
+
+    /// Dropdowns and dialogs pages asked for since the last call, for [`crate::popups`].
+    pub fn take_popups(&self) -> Vec<crate::popups::Incoming> {
+        std::mem::take(&mut *self.delegate.popups.borrow_mut())
+    }
+
+    /// Use new page settings (the experimental-features switch) for pages loaded from now
+    /// on.
+    pub fn set_page_settings(&self, pages: &crate::popups::PageSettings) {
+        let mut prefs = servo::prefs::get().clone();
+        pages.apply_to(&mut prefs);
+        servo::prefs::set(prefs);
     }
 
     /// Downloads the tabs asked for since the last call, with the cookies Servo would send

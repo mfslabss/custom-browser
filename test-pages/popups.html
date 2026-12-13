@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Dropdowns and pop-ups test</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2em; line-height: 1.5; }
+  section { margin-bottom: 1.5em; }
+  button, select { font-size: 1em; padding: .3em .6em; margin-right: .4em; }
+  #out { font-weight: bold; }
+</style>
+</head>
+<body>
+<h1>Dropdowns and pop-ups</h1>
+<p>Last result: <span id="out">nothing yet</span></p>
+
+<section>
+  <h2>Dropdowns</h2>
+  <select id="fruit" onchange="show('fruit = ' + this.value)">
+    <option>Apple</option>
+    <option selected>Banana</option>
+    <option disabled>Cherry (not available)</option>
+    <option>Grape</option>
+  </select>
+  <select id="country" onchange="show('country = ' + this.value)">
+    <optgroup label="Europe">
+      <option>France</option><option>Germany</option><option>Spain</option>
+    </optgroup>
+    <optgroup label="Asia">
+      <option>Japan</option><option>Korea</option>
+    </optgroup>
+  </select>
+  <select id="many" multiple size="3" onchange="show('many = ' + [...this.selectedOptions].map(o => o.value).join(', '))">
+    <option>Red</option><option>Green</option><option>Blue</option><option>Yellow</option>
+  </select>
+</section>
+
+<section>
+  <h2>Pop-ups</h2>
+  <button id="alert" onclick="alert('Hello from the page!'); show('alert closed')">alert</button>
+  <button id="confirm" onclick="show('confirm said ' + confirm('Delete this item?'))">confirm</button>
+  <button id="prompt" onclick="show('prompt said ' + JSON.stringify(prompt('Your name?', 'Mason')))">prompt</button>
+  <button id="spam" onclick="for (let i = 1; i <= 8; i++) alert('Spam ' + i + ' of 8'); show('spam loop finished')">8 alerts in a row</button>
+</section>
+
+<section>
+  <h2>Leave this page?</h2>
+  <label><input type="checkbox" id="guard" onchange="toggleGuard(this.checked)"> Ask before leaving</label>
+  <p><a href="data:text/html,<h1>You left the test page</h1>">Go to another page</a></p>
+</section>
+
+<script>
+  function show(text) { document.getElementById('out').textContent = text; }
+  function guard(e) { e.preventDefault(); e.returnValue = ''; }
+  function toggleGuard(on) {
+    if (on) addEventListener('beforeunload', guard); else removeEventListener('beforeunload', guard);
+    show(on ? 'leave guard on' : 'leave guard off');
+  }
+</script>
+</body>
+</html>
