@@ -63,6 +63,10 @@ show up while the browser is running. To change them visually, click **Theme** i
 toolbar (or press Ctrl+Shift+E), click a tab, button or the address bar, and pick new
 colours and sizes; they are saved to the file for you.
 
+At the bottom of the Theme panel, **Guides** links to Microsoft's and Apple's official
+guides for changing the mouse pointer itself (the pointer belongs to the operating system,
+not the browser). The links open in a new tab.
+
 ## Keeping it light
 
 The browser limits how much CPU and memory it uses. Click **Limits** in the toolbar (or
@@ -82,6 +86,11 @@ The window title shows the browser's memory and CPU use (switch it off in the pa
 use a different limits file, set the `CUSTOM_BROWSER_LIMITS` environment variable to its
 path.
 
+To see what the browser is using right now, click **Usage** in the toolbar (or press
+Ctrl+Shift+U). A small window shows total memory and CPU with a two-minute graph, the frame
+rate, each tab's state (active, awake or asleep) and roughly how much memory its page
+uses, and how close each limit is to its cap. Nothing is measured while it is closed.
+
 ## Choosing the search engine
 
 Searches from the address bar and the start page's box go through the browser's own
@@ -99,3 +108,16 @@ Put any search engine's address there, with `{query}` where the search words go,
 restart the browser. For example `https://www.startpage.com/do/search?q={query}`. If the
 file has a mistake, the browser says so in the terminal and uses DuckDuckGo. To use a
 different file, set the `CUSTOM_BROWSER_SEARCH` environment variable to its path.
+
+## License
+
+This project's own code is under the [MIT License](LICENSE): you can use, copy, change and
+share it, as long as you keep the copyright and license notice.
+
+It is built on [Servo](https://servo.org), which is under the
+[Mozilla Public License 2.0](https://www.mozilla.org/MPL/2.0/), and on other crates with
+their own licenses (mostly MIT or Apache-2.0). Using Servo as a library does not change this
+project's license. If you share a built copy of the browser, you also need to include the
+license notices of Servo and the other crates, and tell people where to get Servo's source
+code (for example, its page on crates.io or GitHub). If you change Servo's own files, those
+changes stay under the MPL and must be shared too.
