@@ -25,6 +25,8 @@ normal). Later runs start in seconds. To open a page straight away:
   closes it. Ctrl+Tab and Ctrl+Shift+Tab move between tabs. Links that open in a new
   window open in a new tab.
 - **Pages**: click, scroll and type in pages as usual.
+- **Plugins**: click **Plugins** (or press Ctrl+Shift+P) to install and switch themes and
+  search engines from the catalog. See [docs/plugins.md](docs/plugins.md).
 - **Bookmarks**: click the star at the end of the address bar (or press Ctrl+D) to save
   the page; click it again to remove it. **Bookmarks** in the toolbar (Ctrl+Shift+O) lists
   them: click one to open it, middle-click or Ctrl+click for a new tab, `×` to delete it.
