@@ -76,22 +76,42 @@ pub fn toolbar_button(
     open: bool,
     progress: Option<(usize, Option<u8>)>,
 ) -> Option<Action> {
-    let size = egui::vec2(t.size.nav_button, t.size.nav_button);
     let key = if cfg!(target_os = "macos") {
         "Cmd+Shift+J"
     } else {
         "Ctrl+J"
     };
-    let label = match progress {
-        Some((_, Some(percent))) => format!("Downloads {percent}%"),
-        Some((count, None)) => format!("Downloads ({count})"),
-        None => "Downloads".to_owned(),
+    let tip = match progress {
+        Some((_, Some(percent))) => format!("Downloads: {percent}% ({key})"),
+        Some((count, None)) => format!("Downloads: {count} running ({key})"),
+        None => format!("Downloads ({key})"),
     };
     if progress.is_some() {
         ui.ctx().request_repaint_after(Duration::from_millis(500));
     }
-    ui.add(Button::new(label).selected(open).min_size(size))
-        .on_hover_text(format!("Show your downloads ({key})"))
+    let side = t.size.nav_button;
+    let response = crate::chrome::icon_button(
+        ui,
+        t,
+        crate::theme::icons::Icon::Downloads,
+        side,
+        open,
+        true,
+    );
+    // A thin progress bar along the bottom of the button while something downloads.
+    if let Some((_, percent)) = progress {
+        let rect = response.rect.shrink2(egui::vec2(6.0, 0.0));
+        let bar = egui::Rect::from_min_size(
+            egui::pos2(rect.left(), response.rect.bottom() - 4.0),
+            egui::vec2(
+                rect.width() * f32::from(percent.unwrap_or(100)) / 100.0,
+                2.0,
+            ),
+        );
+        ui.painter().rect_filled(bar, 1.0, t.color.progress);
+    }
+    response
+        .on_hover_text(tip)
         .clicked()
         .then_some(Action::ToggleDownloads)
 }

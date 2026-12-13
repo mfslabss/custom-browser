@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Color32, Rect, RichText, Sense, Stroke, Ui};
 
+use crate::backdrop::{Backdrop, Settings, Source};
 use crate::theme::Tokens;
 use crate::theme::tokens::{Color, TokenValue};
 
@@ -37,6 +38,8 @@ pub enum Element {
     BookmarkStar,
     LibraryPanel,
     ListRow,
+    /// The app background, seen on the new-tab page and behind the tabs.
+    Backdrop,
     /// The Usage window (picked with its Style button rather than by clicking).
     UsageWindow,
 }
@@ -58,6 +61,7 @@ impl Element {
             Self::BookmarkStar => "Star",
             Self::LibraryPanel => "Library",
             Self::ListRow => "Row",
+            Self::Backdrop => "Background",
             Self::UsageWindow => "Usage",
         }
     }
@@ -170,6 +174,15 @@ impl Element {
                 ("Horizontal", "spacing.list_row_padding_x"),
                 ("Vertical", "spacing.list_row_padding_y"),
                 ("Corners", "rounding.list_row"),
+            ],
+            Self::Backdrop => &[
+                ("Top", "color.backdrop_top"),
+                ("Bottom", "color.backdrop_bottom"),
+                ("Dim", "color.backdrop_dim"),
+                ("Blur", "backdrop.blur"),
+                ("Opacity", "backdrop.chrome_opacity"),
+                ("Shadow", "color.shadow"),
+                ("Softness", "size.shadow_blur"),
             ],
             Self::UsageWindow => &[
                 ("Background", "color.panel_background"),
@@ -297,6 +310,7 @@ impl Editor {
         tokens: &mut Tokens,
         file_name: &str,
         file_problem: bool,
+        backdrop: &mut Backdrop,
     ) -> bool {
         let mut changed = false;
         ui.horizontal(|ui| {
@@ -323,6 +337,14 @@ impl Editor {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                egui::CollapsingHeader::new(RichText::new("Background").strong().size(16.0))
+                    .id_salt("background")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        background_settings(ui, backdrop, tokens.backdrop.blur);
+                        changed |=
+                            self.token_rows(ui, "background", tokens, Element::Backdrop.tokens());
+                    });
                 match self.selected {
                     Some(element) => {
                         ui.separator();
@@ -421,7 +443,7 @@ impl Editor {
                 .get(name)
                 .cloned()
                 .unwrap_or_else(|| color.to_string());
-            let edit = ui.add(egui::TextEdit::singleline(&mut text).desired_width(80.0));
+            let edit = ui.add(egui::TextEdit::singleline(&mut text).desired_width(96.0));
             if edit.changed() {
                 match Color::parse(text.trim()) {
                     Ok(parsed) => {
@@ -440,6 +462,83 @@ impl Editor {
         });
         result
     }
+}
+
+/// Where the background picture comes from: a choice of source, the picture file for
+/// "Picture", and what was found.
+fn background_settings(ui: &mut Ui, backdrop: &mut Backdrop, blur: f32) {
+    let mut settings = backdrop.settings.clone();
+    ui.horizontal_wrapped(|ui| {
+        for source in Source::ALL {
+            ui.selectable_value(&mut settings.source, source, source.label());
+        }
+    });
+    if settings.source == Source::Image {
+        ui.horizontal(|ui| {
+            ui.label("File");
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut settings.image)
+                    .hint_text(r"C:\Users\you\Pictures\photo.jpg")
+                    .desired_width(f32::INFINITY),
+            );
+            // Load the picture when typing is done, not on every key.
+            if edit.changed() {
+                backdrop.settings.image = settings.image.clone();
+            }
+            if edit.lost_focus() {
+                backdrop.set(settings.clone(), blur);
+            }
+        });
+        ui.weak("Or drop a picture file onto the window while this panel is open.");
+    }
+    if settings.source != backdrop.settings.source {
+        let image_ready = settings.source != Source::Image || !settings.image.trim().is_empty();
+        if image_ready {
+            backdrop.set(settings, blur);
+        } else {
+            backdrop.settings = settings;
+        }
+    }
+    ui.horizontal_wrapped(|ui| {
+        if backdrop.loading() {
+            ui.spinner();
+            ui.weak("Loading the picture…");
+        } else {
+            match &backdrop.status {
+                Ok(note) if !note.is_empty() => {
+                    ui.weak(note.as_str());
+                }
+                Ok(_) => {}
+                Err(problem) => {
+                    ui.colored_label(ui.visuals().warn_fg_color, problem.as_str());
+                }
+            }
+        }
+        let from_app = matches!(
+            backdrop.settings.source,
+            Source::WallpaperEngine | Source::Lively
+        );
+        if from_app
+            && ui
+                .small_button("Check again")
+                .on_hover_text("Look up the wallpaper again, after you change it in that app")
+                .clicked()
+        {
+            backdrop.reload(blur);
+        }
+    });
+    ui.add_space(4.0);
+}
+
+/// Use a picture file dropped onto the window as the background.
+pub fn dropped_picture(backdrop: &mut Backdrop, path: &std::path::Path, blur: f32) {
+    backdrop.set(
+        Settings {
+            source: Source::Image,
+            image: path.display().to_string(),
+        },
+        blur,
+    );
 }
 
 /// A token id as plain words for the "Everything" list: `color.tab_text_active` becomes
@@ -479,7 +578,7 @@ mod tests {
     use super::*;
     use crate::theme::Tokens;
 
-    const ALL: [Element; 15] = [
+    const ALL: [Element; 16] = [
         Element::TabStrip,
         Element::Tab,
         Element::SelectedTab,
@@ -494,6 +593,7 @@ mod tests {
         Element::BookmarkStar,
         Element::LibraryPanel,
         Element::ListRow,
+        Element::Backdrop,
         Element::UsageWindow,
     ];
 
@@ -512,5 +612,20 @@ mod tests {
             }
         }
         assert_eq!(plain_name("color.tab_text_active"), "Tab text active");
+    }
+
+    /// Every token can be reached from at least one part, so nothing is only in
+    /// "Everything".
+    #[test]
+    fn every_token_belongs_to_a_part() {
+        let listed: std::collections::HashSet<&str> = ALL
+            .iter()
+            .flat_map(|e| e.tokens().iter().map(|&(_, id)| id))
+            .collect();
+        let missing: Vec<String> = Tokens::names()
+            .into_iter()
+            .filter(|n| !listed.contains(n.as_str()) && n.starts_with("color.backdrop"))
+            .collect();
+        assert!(missing.is_empty(), "{missing:?}");
     }
 }

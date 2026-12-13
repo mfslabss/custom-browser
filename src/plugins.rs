@@ -2,7 +2,8 @@
 //!
 //! A pack is one JSON file (`<id>.plugin.json`) that supplies data for something the
 //! browser already reads: a `theme` pack holds design tokens, a `search` pack holds a search
-//! engine address. Packs never run code. They are installed into the `plugins/` folder by
+//! engine address, a `backdrop` pack says where the app background picture comes from
+//! (such as your Wallpaper Engine wallpaper, see [`crate::backdrop`]). Packs never run code. They are installed into the `plugins/` folder by
 //! the `plugin` command, and "using" one copies its data into `theme/tokens.json` or
 //! `settings/search.json`, so the running browser needs no plugin code at all yet.
 //!
@@ -48,6 +49,7 @@ pub fn plugins_dir() -> PathBuf {
 pub enum Kind {
     Theme,
     Search,
+    Backdrop,
     /// The list of note apps the Export button can send to (see `docs/note-export.md`).
     Notes,
 }
@@ -78,6 +80,9 @@ pub struct Pack {
     pub theme: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search: Option<SearchPack>,
+    /// For `backdrop` packs: the same format as `settings/backdrop.json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<crate::backdrop::Settings>,
     /// For `notes` packs: the note apps to export to, see [`crate::notes::NotesPack`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<serde_json::Value>,
@@ -104,6 +109,19 @@ impl Pack {
         if self.name.trim().is_empty() || self.version.trim().is_empty() {
             return Err("name and version must not be empty".to_owned());
         }
+        let parts = [
+            ("theme", self.theme.is_some(), Kind::Theme),
+            ("search", self.search.is_some(), Kind::Search),
+            ("backdrop", self.backdrop.is_some(), Kind::Backdrop),
+        ];
+        for (part, present, kind) in parts {
+            if present && kind != self.kind {
+                return Err(format!(
+                    "a {} pack must not have a \"{part}\" part",
+                    kind_name(self.kind)
+                ));
+            }
+        }
         match self.kind {
             _ if self.kind != Kind::Notes && self.notes.is_some() => {
                 return Err("only a notes pack can have a \"notes\" part".to_owned());
@@ -119,15 +137,16 @@ impl Pack {
                 crate::notes::NotesPack::from_value(notes).map_err(|e| format!("notes: {e}"))?;
             }
             Kind::Theme => {
-                if self.search.is_some() {
-                    return Err("a theme pack must not have a \"search\" part".to_owned());
-                }
                 Tokens::from_json(&self.theme_text()?).map_err(|e| format!("theme: {e}"))?;
             }
+            Kind::Backdrop => {
+                let backdrop = self
+                    .backdrop
+                    .as_ref()
+                    .ok_or("a backdrop pack needs a \"backdrop\" part")?;
+                crate::backdrop::Settings::parse(&backdrop.to_file_text())?;
+            }
             Kind::Search => {
-                if self.theme.is_some() {
-                    return Err("a search pack must not have a \"theme\" part".to_owned());
-                }
                 let search = self
                     .search
                     .as_ref()
@@ -162,8 +181,31 @@ impl Pack {
                 let text = serde_json::to_string_pretty(search).map_err(|e| e.to_string())?;
                 (search_path.to_owned(), text + "\n")
             }
+            Kind::Backdrop => {
+                let backdrop = self.backdrop.as_ref().ok_or("missing backdrop part")?;
+                (backdrop_path(search_path), backdrop.to_file_text())
+            }
         }))
     }
+}
+
+/// The backdrop settings file that goes with a search settings file: the one in the
+/// `CUSTOM_BROWSER_BACKDROP` environment variable, or `backdrop.json` next to it.
+pub fn backdrop_path(search_path: &Path) -> PathBuf {
+    std::env::var_os(crate::backdrop::PATH_ENV)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| search_path.with_file_name("backdrop.json"))
+}
+
+/// Turn a backdrop pack off again: the background goes back to the theme's colours.
+pub fn turn_off(id: &str, dir: &Path, search_path: &Path) -> Result<(), String> {
+    let mut active = Active::load(dir);
+    if active.backdrop.as_deref() == Some(id) {
+        crate::backdrop::Settings::default().save(&backdrop_path(search_path))?;
+        active.backdrop = None;
+        active.save(dir)?;
+    }
+    Ok(())
 }
 
 /// Whether `id` is a valid pack id: lowercase letters, digits and `-`, so it is always a
@@ -187,6 +229,7 @@ pub struct Active {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<String>,
     pub notes: Option<String>,
 }
 
@@ -209,15 +252,16 @@ impl Active {
     }
 
     pub fn is_active(&self, id: &str) -> bool {
-        self.theme.as_deref() == Some(id)
-            || self.search.as_deref() == Some(id)
-            || self.notes.as_deref() == Some(id)
+        [&self.theme, &self.search, &self.backdrop, &self.notes]
+            .iter()
+            .any(|slot| slot.as_deref() == Some(id))
     }
 
     fn slot(&mut self, kind: Kind) -> &mut Option<String> {
         match kind {
             Kind::Theme => &mut self.theme,
             Kind::Search => &mut self.search,
+            Kind::Backdrop => &mut self.backdrop,
             Kind::Notes => &mut self.notes,
         }
     }
@@ -299,7 +343,7 @@ pub fn remove(id: &str, dir: &Path) -> Result<(), String> {
     std::fs::remove_file(&path).map_err(|e| format!("cannot remove {}: {e}", path.display()))?;
     let mut active = Active::load(dir);
     if active.is_active(id) {
-        for kind in [Kind::Theme, Kind::Search, Kind::Notes] {
+        for kind in [Kind::Theme, Kind::Search, Kind::Backdrop, Kind::Notes] {
             if active.slot(kind).as_deref() == Some(id) {
                 *active.slot(kind) = None;
             }
@@ -572,6 +616,7 @@ pub fn kind_name(kind: Kind) -> &'static str {
     match kind {
         Kind::Theme => "theme",
         Kind::Search => "search",
+        Kind::Backdrop => "backdrop",
         Kind::Notes => "notes",
     }
 }
@@ -582,6 +627,7 @@ mod tests {
 
     const MIDNIGHT: &str = include_str!("../catalog/packs/midnight.plugin.json");
     const BRAVE: &str = include_str!("../catalog/packs/brave-search.plugin.json");
+    const WALLPAPER_ENGINE: &str = include_str!("../catalog/packs/wallpaper-engine.plugin.json");
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("cb-plugins-{name}-{}", std::process::id()));
@@ -594,6 +640,10 @@ mod tests {
     fn examples_are_valid() {
         assert_eq!(Pack::parse(MIDNIGHT.as_bytes()).unwrap().kind, Kind::Theme);
         assert_eq!(Pack::parse(BRAVE.as_bytes()).unwrap().kind, Kind::Search);
+        assert_eq!(
+            Pack::parse(WALLPAPER_ENGINE.as_bytes()).unwrap().kind,
+            Kind::Backdrop
+        );
     }
 
     #[test]
@@ -611,6 +661,10 @@ mod tests {
             // theme with a bad colour, and a theme pack carrying a search part
             r#"{"id":"x","name":"X","version":"1","kind":"theme","theme":{"color":{"accent":"red"}}}"#,
             r#"{"id":"x","name":"X","version":"1","kind":"theme","theme":{},"search":{"name":"X","url":"https://x.org/?q={query}"}}"#,
+            // backdrop with an unknown source, or a picture source without a picture
+            r#"{"id":"x","name":"X","version":"1","kind":"backdrop","backdrop":{"source":"steam"}}"#,
+            r#"{"id":"x","name":"X","version":"1","kind":"backdrop","backdrop":{"source":"image"}}"#,
+            r#"{"id":"x","name":"X","version":"1","kind":"backdrop"}"#,
         ];
         for text in bad {
             assert!(Pack::parse(text.as_bytes()).is_err(), "accepted: {text}");
@@ -653,6 +707,22 @@ mod tests {
         let written: SearchPack =
             serde_json::from_str(&std::fs::read_to_string(&search).unwrap()).unwrap();
         assert_eq!(written.name, "Brave Search");
+
+        install(WALLPAPER_ENGINE.as_bytes(), &dir).unwrap();
+        let backdrop = root.join("settings/backdrop.json");
+        if std::env::var_os(crate::backdrop::PATH_ENV).is_none() {
+            assert_eq!(
+                use_pack("wallpaper-engine", &dir, &theme, &search).unwrap(),
+                backdrop
+            );
+            let settings = crate::backdrop::Settings::load(&backdrop).unwrap();
+            assert_eq!(settings.source, crate::backdrop::Source::WallpaperEngine);
+            assert!(Active::load(&dir).is_active("wallpaper-engine"));
+            turn_off("wallpaper-engine", &dir, &search).unwrap();
+            let settings = crate::backdrop::Settings::load(&backdrop).unwrap();
+            assert_eq!(settings.source, crate::backdrop::Source::None);
+            assert!(!Active::load(&dir).is_active("wallpaper-engine"));
+        }
 
         assert!(use_pack("../theme/tokens", &dir, &theme, &search).is_err());
         remove("midnight", &dir).unwrap();

@@ -1,0 +1,11 @@
+{
+  "id": "lively",
+  "name": "Lively Wallpaper backdrop",
+  "version": "1.0.0",
+  "author": "custom-browser",
+  "description": "Windows: uses the wallpaper you set in Lively Wallpaper as the browser's background. Picture wallpapers show in full; video and web ones show their preview picture.",
+  "kind": "backdrop",
+  "backdrop": {
+    "source": "lively"
+  }
+}

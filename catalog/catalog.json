@@ -1,24 +1,74 @@
 {
   "packs": [
     {
-      "id": "midnight",
-      "name": "Midnight",
+      "id": "graphite",
+      "name": "Graphite",
       "kind": "theme",
       "version": "1.0.0",
       "author": "custom-browser",
+      "description": "The plain, clean dark look the browser comes with. Use it to go back to the default after trying another theme.",
+      "url": "packs/graphite.plugin.json",
+      "sha256": "d393db4ba92c58e9e49c89bc100d3c4b56895c54269d11a0b7bf11f81249ed0a"
+    },
+    {
+      "id": "porcelain",
+      "name": "Porcelain",
+      "kind": "theme",
+      "version": "1.0.0",
+      "author": "custom-browser",
+      "description": "A clean light look: warm whites, flat surfaces and a deep blue accent.",
+      "url": "packs/porcelain.plugin.json",
+      "sha256": "e97ffd1d9f696b01f1701b71c1f492a7a3a787de15bd36a1709b49a2f6373622"
+    },
+    {
+      "id": "polished",
+      "name": "Polished",
+      "kind": "theme",
+      "version": "1.0.0",
+      "author": "custom-browser",
+      "description": "The fancier look: blue-tinted dark colours, rounder corners, soft shadows, a gradient background and curved folder-style tabs.",
+      "url": "packs/polished.plugin.json",
+      "sha256": "e38e0cbd298da4150ec9a483670fa0fcaa472c65a52f4effc838f6305a5b2cf8"
+    },
+    {
+      "id": "midnight",
+      "name": "Midnight",
+      "kind": "theme",
+      "version": "1.1.0",
+      "author": "custom-browser",
       "description": "A near-black theme with a purple accent and rounder corners.",
       "url": "packs/midnight.plugin.json",
-      "sha256": "4b641d7b3d7f03f7cc4a84ca64d358d66d6f341be229c0c6b4748d257c7ce971"
+      "sha256": "d4386835d4c6546a4c2a2582bf41ff7bc7e2b82418b1bfc3bb35219a88045485"
     },
     {
       "id": "daylight",
       "name": "Daylight",
       "kind": "theme",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "author": "custom-browser",
       "description": "A light theme with soft greys and a blue accent.",
       "url": "packs/daylight.plugin.json",
-      "sha256": "06a193abcd60973517d71a16274c8b89290d828da73485716a26833bfe9acf20"
+      "sha256": "39e2a98b94e6ca4e667526f57325fda96e88fd003daa5ebe47b2fbff2c982cfe"
+    },
+    {
+      "id": "wallpaper-engine",
+      "name": "Wallpaper Engine backdrop",
+      "kind": "backdrop",
+      "version": "1.0.0",
+      "author": "custom-browser",
+      "description": "Windows: uses the wallpaper you picked in Wallpaper Engine as the browser's background. Video, scene and web wallpapers show their preview picture for now.",
+      "url": "packs/wallpaper-engine.plugin.json",
+      "sha256": "6ee72600a1183b12a9432907baeea9ab17dd00800b99fba4d17fad937bccfa3e"
+    },
+    {
+      "id": "lively",
+      "name": "Lively Wallpaper backdrop",
+      "kind": "backdrop",
+      "version": "1.0.0",
+      "author": "custom-browser",
+      "description": "Windows: uses the wallpaper you set in Lively Wallpaper as the browser's background. Picture wallpapers show in full; video and web ones show their preview picture.",
+      "url": "packs/lively.plugin.json",
+      "sha256": "505ed04c2bb7765df31452001c2e964412ef346b0e9fc1d467da7ad9b8ada2e9"
     },
     {
       "id": "brave-search",
@@ -68,9 +118,9 @@
       "description": "Turns on Servo's built-in devtools so Firefox's debugger can inspect pages."
     },
     {
-      "id": "live-backdrop",
-      "name": "Wallpaper Engine and Lively backdrop",
-      "description": "Windows only: lets your animated desktop wallpaper show through the browser."
+      "id": "live-wallpaper",
+      "name": "Moving wallpaper backdrops",
+      "description": "Plays video and web wallpapers from Wallpaper Engine or Lively behind the browser at a low frame rate, paused when the window is in the background."
     },
     {
       "id": "windhawk-ui",

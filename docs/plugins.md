@@ -37,7 +37,8 @@ packs, the hook is simply a file the browser already reads:
 | `ContentMutator` | declarative mod (.yml), e.g. "make this site dark" | Stage 4 |
 | `ProxyRouter` | WireGuard `.conf` file | Stage 4 |
 | `AudioPolicy`, `UsagePolicy`, `HardwareBudget` | small settings files | Stage 4 |
-| backgrounds, sounds, icons | media files (.glsl, .mp4, .png, .svg, .ogg) | Stage 4 |
+| app background | `backdrop` pack: where the background picture comes from (your Wallpaper Engine or Lively wallpaper, or a picture file) | **Built** |
+| sounds, icons | media files (.svg, .ogg) | Stage 4 |
 
 Each hook is written once, in the browser, by us. A pack only supplies data for it. That
 keeps the browser fast and safe: no plugin can do anything a hook does not allow.
@@ -134,7 +135,7 @@ without changing the format. There is no server code to run or pay for.
 | **1** | Theme and search packs as JSON, `plugins/` folder, `plugin` command: list, install from a file or `https://` address, use, remove | Small, no new crates | **Built** (PR 6) |
 | **2** | Catalog: `catalog/catalog.json` with a SHA-256 fingerprint per pack, `plugin search`, `plugin install <id>`, `plugin update` | Small, no new crates | **Built** |
 | **3** | A **Plugins** panel inside the browser to browse, install, switch, update and remove packs with clicks | Small | **Built** (first version) |
-| 4 | More pack kinds, each with its hook in the browser: filter lists, backdrops, sounds, icons, declarative mods (.yml), WireGuard `.conf`; `.zip` packs | Medium per kind | Designed, see section 7 |
+| 4 | More pack kinds, each with its hook in the browser: backdrops (**built**), filter lists, sounds, icons, declarative mods (.yml), WireGuard `.conf`; `.zip` packs | Medium per kind | Backdrops built; the rest designed, see section 7 |
 | 5 | Code mods in a WASM sandbox with a permission list; signed catalog entries | Large | Only if packs are not enough |
 
 ## 6. Using the catalog and the Plugins panel
@@ -145,6 +146,11 @@ changes at once; a search engine is used from your next search. **Update to …*
 when the catalog has a newer version, and **Remove** deletes a pack (the look and search
 engine it set stay until you pick another). The bottom of the panel lists the plugins
 that are planned but not built yet.
+
+**Looks to start from.** The browser comes with a plain, clean dark look. The catalog
+has **Graphite** (that same plain look, to get back to the default), **Porcelain** (a
+clean light look), **Polished** (the fancier look: rounder corners, soft shadows, a
+gradient background and curved tabs), and Midnight and Daylight.
 
 **From the command line** (PowerShell or Command Prompt, in the `custom-browser` folder):
 
@@ -242,30 +248,59 @@ to a setting", not "build it from scratch".
 - **Platforms:** all. **Risk:** low if it only listens on your own computer and is off
   by default. **Effort:** small. Could even come before the ad blocker.
 
-### Wallpaper Engine and Lively Wallpaper backdrop (Windows only)
+### Wallpaper Engine and Lively Wallpaper backdrop (built, first version)
 
-- **What:** your animated desktop wallpaper shows behind (or through) the browser.
-- **Facts:** both programs are Windows only. Wallpaper Engine is a paid Steam app with
-  its own closed scene format and no public API for other apps. Lively Wallpaper is free
-  and open source (GPL-3) and plays web pages and videos as wallpapers.
-- **Realistic approach, in steps:**
-  1. **Backdrop packs (all platforms):** a new `backdrop` pack kind, an image (later a
-     video or shader) drawn behind the start page and empty areas. Cheap, and useful on
-     its own.
-  2. **See-through mode (Windows):** let the toolbar and start page be transparent or
-     use Windows 11's Mica/Acrylic look, so whatever Wallpaper Engine or Lively draws on
-     the desktop shows through. This works with both programs **without touching
-     their code**, which is the safe way to "integrate". Needs a small change to how the
-     window is created and drawn (winit supports a transparent window and the Windows
-     backdrop types).
-  3. **Import a wallpaper (maybe):** Lively's web wallpapers (a folder with
-     `LivelyInfo.json` and an HTML page) and Wallpaper Engine's "web" type wallpapers
-     could be shown as a live backdrop by a hidden Servo page. Wallpaper Engine's
-     "scene" and "video" types cannot (closed format / your own Workshop downloads).
-     This costs CPU and GPU all the time, which goes against "lightweight", so it should
-     be opt-in and pause when the window is hidden.
-- **Plugin or core?** Backdrop is a pack kind with a core hook; see-through is a native
-  Windows setting. **Risk:** low. **Effort:** step 1 small, step 2 medium, step 3 large.
+- **What:** the wallpaper you already picked in Wallpaper Engine (or Lively Wallpaper)
+  becomes the browser's own background: you see it on the new-tab page and softly
+  through the tab strip and toolbar.
+- **How to use it:** open **Plugins**, install **Wallpaper Engine backdrop** (or **Lively
+  Wallpaper backdrop**) and click **Use**. **Turn off** goes back to the theme's
+  colours. The **Theme** panel has a **Background** section too: pick Colours only,
+  Picture (a file of your own, or drop a picture onto the window), Wallpaper Engine or
+  Lively, and set the dimming, blur and how see-through the toolbar is.
+- **How it finds your wallpaper:**
+  - *Wallpaper Engine* (Steam): reads `steamapps/common/wallpaper_engine/config.json` in
+    your Steam folders (including extra libraries listed in `libraryfolders.vdf`), takes
+    the wallpaper picked for the first monitor, and reads that wallpaper's
+    `project.json`.
+  - *Lively*: reads `WallpaperLayout.json` in `%LOCALAPPDATA%\Lively Wallpaper` (or the
+    Microsoft Store version's folder), then that wallpaper's `LivelyInfo.json`.
+  - Wallpapers are looked up when the browser starts, when you click **Use**, and when you
+    click **Check again** in the Theme panel after changing your wallpaper.
+- **What shows, honestly, per wallpaper type:**
+
+  | Type | Wallpaper Engine | Lively | What the browser shows |
+  | --- | --- | --- | --- |
+  | Picture / GIF | (rare) | Picture, GIF | The picture itself, full size (a GIF's first frame) |
+  | Video | Video | Video, video stream | Its **preview picture** for now |
+  | Web page | Web | Web, web audio | Its **preview picture** for now |
+  | Scene | Scene | (none) | Its **preview picture**: scenes use Wallpaper Engine's own closed format, so only Wallpaper Engine can play them |
+  | Program | Application | App, Unity, Godot | Its **preview picture**: these are programs only the wallpaper app should run |
+
+  Preview pictures are small, so a little **Blur** in the Theme panel makes them look
+  smooth instead of blocky.
+- **Why it stays light:** the picture is found and decoded once, on a short thread, and
+  shrunk to at most 2560 pixels (blur shrinks it more). After that it is a single texture
+  drawn only when the window redraws anyway, so a still page still uses 0% CPU. It uses
+  the `image` crate that Servo already builds, so nothing new is downloaded.
+- **Pack format:** a `backdrop` pack holds the same data as `settings/backdrop.json`:
+
+  ```json
+  { "id": "wallpaper-engine", "kind": "backdrop", "backdrop": { "source": "wallpaper-engine" }, ... }
+  ```
+
+  `source` is `none`, `image` (with an `"image"` file path), `wallpaper-engine` or
+  `lively`.
+- **Next step (planned): moving wallpapers.** Video and web wallpapers could really play
+  behind the browser: a web wallpaper as a hidden Servo page, a video through Servo's
+  `<video>` support (which needs Servo's GStreamer media build, a large extra download, so
+  it would be an optional build). Either way it must run at a low frame rate, pause when
+  the window is in the background or covered, and follow the resource limiter's caps,
+  because playing something all the time is the opposite of lightweight. Scene
+  wallpapers stay preview-only.
+- **Platforms:** Wallpaper Engine and Lively are Windows apps. The Wallpaper Engine lookup
+  also checks the usual Steam folders on Linux (for Proton installs); the Picture source
+  works everywhere.
 
 ### Windhawk UI integration (Windows only)
 
@@ -356,8 +391,8 @@ Cheapest and most useful first:
 2. **Ad blocker + tracker blocker.** The biggest everyday win; one engine, filter lists
    as packs, so it also proves out the "pack kind + core hook" pattern.
 3. **Proxy setting.** Small, and the first half of the VPN.
-4. **Backdrop packs, then Windows see-through mode.** This is what makes Wallpaper
-   Engine and Lively show behind the browser.
+4. **Backdrop packs: built.** Next for them: moving (video and web) wallpapers, and
+   optionally Windows 11's Mica look so the desktop itself shows through.
 5. **Follow Windows look (Windhawk-friendly) and the Linux ricing integrator.** Both
    just write tokens, so they are small once the theme layer has a "follow the system"
    mode.

@@ -48,6 +48,8 @@ enum Job {
     Install(Entry),
     Use(String),
     Remove(String),
+    /// Turn a backdrop pack off (themes and search engines are switched, not turned off).
+    TurnOff(String),
     UpdateAll,
 }
 
@@ -110,6 +112,7 @@ impl PluginPanel {
             Job::Install(e) => format!("Installing {}…", e.name),
             Job::Use(id) => format!("Turning on {id}…"),
             Job::Remove(id) => format!("Removing {id}…"),
+            Job::TurnOff(id) => format!("Turning off {id}…"),
             Job::UpdateAll => "Updating…".to_owned(),
         };
         let (tx, rx) = channel();
@@ -148,8 +151,7 @@ impl PluginPanel {
         if !self.open {
             return;
         }
-        let frame = crate::theme::egui_style::banner_frame(t)
-            .inner_margin(egui::Margin::same(t.spacing.window_padding as i8));
+        let frame = crate::theme::egui_style::side_panel_frame(t);
         egui::Panel::right("plugins")
             .frame(frame)
             .default_size(340.0)
@@ -299,7 +301,7 @@ struct Card<'a> {
 impl Card<'_> {
     fn show(&self, ui: &mut Ui, t: &Tokens, idle: bool, entry: Option<&Entry>) -> Option<Job> {
         let mut job = None;
-        egui::Frame::group(ui.style()).show(ui, |ui| {
+        crate::theme::egui_style::card_frame(t).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(self.name).strong());
@@ -322,7 +324,16 @@ impl Card<'_> {
                     }
                 }
                 Some(_) => {
-                    if self.active {
+                    if self.active && self.kind == Kind::Backdrop {
+                        ui.add_enabled(false, Button::new("In use").selected(true));
+                        if ui
+                            .add_enabled(idle, Button::new("Turn off"))
+                            .on_hover_text("Go back to the theme's background colours")
+                            .clicked()
+                        {
+                            job = Some(Job::TurnOff(self.id.to_owned()));
+                        }
+                    } else if self.active {
                         ui.add_enabled(false, Button::new("In use").selected(true));
                     } else if ui.add_enabled(idle, Button::new("Use")).clicked() {
                         job = Some(Job::Use(self.id.to_owned()));
@@ -377,6 +388,9 @@ fn run(job: Job, paths: &Paths) -> Done {
             }),
         ),
         Job::Remove(id) => Some(plugins::remove(&id, dir).map(|()| format!("Removed {id}."))),
+        Job::TurnOff(id) => {
+            Some(plugins::turn_off(&id, dir, &paths.search).map(|()| format!("{id} is off.")))
+        }
         Job::UpdateAll => {
             let source = catalog::catalog_source();
             Some(catalog::load(&source).and_then(|catalog| {
@@ -403,14 +417,16 @@ fn run(job: Job, paths: &Paths) -> Done {
 
 /// The toolbar's Plugins button. Returns the action to take when it is clicked.
 pub fn toolbar_button(ui: &mut Ui, t: &Tokens, open: bool) -> Option<Action> {
-    let size = egui::vec2(t.size.nav_button, t.size.nav_button);
     let cmd = if cfg!(target_os = "macos") {
         "Cmd"
     } else {
         "Ctrl"
     };
-    ui.add(Button::new("Plugins").selected(open).min_size(size))
-        .on_hover_text(format!("Browse and install plugins ({cmd}+Shift+P)"))
+    let icon = crate::theme::icons::Icon::Plugins;
+    crate::chrome::icon_button(ui, t, icon, t.size.nav_button, open, true)
+        .on_hover_text(format!(
+            "Plugins: browse and install add-ons ({cmd}+Shift+P)"
+        ))
         .clicked()
         .then_some(Action::TogglePlugins)
 }

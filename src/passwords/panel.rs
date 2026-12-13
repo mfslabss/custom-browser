@@ -1032,14 +1032,14 @@ impl PasswordPanel {
 
 /// The toolbar's Passwords button. Returns the action to take when it is clicked.
 pub fn toolbar_button(ui: &mut Ui, t: &Tokens, open: bool) -> Option<Action> {
-    let size = egui::vec2(t.size.nav_button, t.size.nav_button);
     let cmd = if cfg!(target_os = "macos") {
         "Cmd"
     } else {
         "Ctrl"
     };
-    ui.add(Button::new("Passwords").selected(open).min_size(size))
-        .on_hover_text(format!("Your saved logins ({cmd}+Shift+K)"))
+    let icon = crate::theme::icons::Icon::Passwords;
+    crate::chrome::icon_button(ui, t, icon, t.size.nav_button, open, true)
+        .on_hover_text(format!("Passwords: your saved logins ({cmd}+Shift+K)"))
         .clicked()
         .then_some(Action::TogglePasswords)
 }
