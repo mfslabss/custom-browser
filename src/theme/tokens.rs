@@ -132,7 +132,7 @@ impl Default for Colors {
             list_row_hover: Color::rgb(0x2a, 0x2a, 0x2e),
             backdrop_top: Color::rgb(0x1c, 0x1c, 0x1e),
             backdrop_bottom: Color::rgb(0x1c, 0x1c, 0x1e),
-            backdrop_dim: Color::rgba(0x1c, 0x1c, 0x1e, 0x99),
+            backdrop_dim: Color::rgba(0x1c, 0x1c, 0x1e, 0x4d),
             shadow: Color::rgba(0x00, 0x00, 0x00, 0x50),
             progress: Color::rgb(0x7a, 0xa2, 0xe8),
         }
@@ -314,7 +314,7 @@ pub struct Backdrops {
 impl Default for Backdrops {
     fn default() -> Self {
         Self {
-            chrome_opacity: 0.9,
+            chrome_opacity: 0.6,
             blur: 0.0,
         }
     }

@@ -1,7 +1,7 @@
 {
   "id": "polished",
   "name": "Polished",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "custom-browser",
   "description": "The fancier look: blue-tinted dark colours, rounder corners, soft shadows, a gradient background and curved folder-style tabs.",
   "kind": "theme",
@@ -39,7 +39,7 @@
       "list_row_hover": "#232731",
       "backdrop_top": "#141720",
       "backdrop_bottom": "#1e1b2b",
-      "backdrop_dim": "#0b0d1280",
+      "backdrop_dim": "#0b0d1250",
       "shadow": "#00000070"
     },
     "size": {
@@ -89,7 +89,7 @@
       "icon": 18.0
     },
     "backdrop": {
-      "chrome_opacity": 0.82,
+      "chrome_opacity": 0.55,
       "blur": 0.0
     }
   }

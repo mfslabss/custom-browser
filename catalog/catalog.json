@@ -14,21 +14,21 @@
       "id": "porcelain",
       "name": "Porcelain",
       "kind": "theme",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "author": "custom-browser",
       "description": "A clean light look: warm whites, flat surfaces and a deep blue accent.",
       "url": "packs/porcelain.plugin.json",
-      "sha256": "e97ffd1d9f696b01f1701b71c1f492a7a3a787de15bd36a1709b49a2f6373622"
+      "sha256": "e5c24bfe1302a66cb9a63ce58502ea1a256c58b7323fd9657129c01aa51d88a0"
     },
     {
       "id": "polished",
       "name": "Polished",
       "kind": "theme",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "author": "custom-browser",
       "description": "The fancier look: blue-tinted dark colours, rounder corners, soft shadows, a gradient background and curved folder-style tabs.",
       "url": "packs/polished.plugin.json",
-      "sha256": "e38e0cbd298da4150ec9a483670fa0fcaa472c65a52f4effc838f6305a5b2cf8"
+      "sha256": "806328885f86e7f5145dcb2959bfef9f0b3c9b77921a09f316be3cbdf91a7783"
     },
     {
       "id": "midnight",
@@ -44,11 +44,11 @@
       "id": "daylight",
       "name": "Daylight",
       "kind": "theme",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "author": "custom-browser",
       "description": "A light theme with soft greys and a blue accent.",
       "url": "packs/daylight.plugin.json",
-      "sha256": "39e2a98b94e6ca4e667526f57325fda96e88fd003daa5ebe47b2fbff2c982cfe"
+      "sha256": "4bf446be87ec3f14a7db9d5d152c32be7f66e92b07f30b0a01db9dac19bf8ef8"
     },
     {
       "id": "wallpaper-engine",
