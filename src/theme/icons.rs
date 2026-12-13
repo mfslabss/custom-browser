@@ -19,6 +19,7 @@ pub enum Icon {
     Theme,
     Limits,
     Usage,
+    Downloads,
     Plugins,
 }
 
@@ -114,6 +115,12 @@ pub fn paint(painter: &Painter, rect: Rect, size: f32, icon: Icon, color: Color3
             for (x, top) in [(0.25, 0.55), (0.5, 0.25), (0.75, 0.42)] {
                 line(vec![p(x, 0.82), p(x, top)]);
             }
+        }
+        Icon::Downloads => {
+            // An arrow pointing down into a tray.
+            line(vec![p(0.5, 0.15), p(0.5, 0.62)]);
+            line(vec![p(0.3, 0.44), p(0.5, 0.64), p(0.7, 0.44)]);
+            line(vec![p(0.2, 0.62), p(0.2, 0.84), p(0.8, 0.84), p(0.8, 0.62)]);
         }
         Icon::Plugins => {
             // Four rounded squares, like an app grid.

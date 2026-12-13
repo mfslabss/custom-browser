@@ -135,7 +135,7 @@ mod tests {
         use tokens::TokenValue;
         let mut tokens = Tokens::default();
         let names = Tokens::names();
-        assert_eq!(names.len(), 36 + tokens.numbers().len());
+        assert_eq!(names.len(), 37 + tokens.numbers().len());
         for name in &names {
             assert!(tokens.get(name).is_some(), "{name} cannot be read");
         }

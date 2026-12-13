@@ -41,6 +41,8 @@ pub enum Action {
     ToggleLimits,
     /// Open or close the Plugins panel.
     TogglePlugins,
+    /// Open or close the Downloads panel.
+    ToggleDownloads,
     /// Open or close the Usage window.
     ToggleUsage,
     /// Bookmark the page in the selected tab, or remove its bookmark.
@@ -71,6 +73,9 @@ pub struct ChromeState {
     pub editing: bool,
     /// The Plugins panel is open (its toolbar button shows as pressed).
     pub plugins_open: bool,
+    /// The Downloads panel is open, and how many downloads are running and how far along.
+    pub downloads_open: bool,
+    pub downloads_progress: Option<(usize, Option<u8>)>,
     /// Every part of the chrome drawn this frame and where, back to front, so the theme
     /// editor can tell what was clicked.
     pub regions: Vec<(Rect, Element)>,
@@ -385,7 +390,7 @@ pub fn toolbar(
         ui.add_space(t.spacing.item_x);
 
         // The panel buttons sit at the right; the address bar takes the room between.
-        const PANEL_BUTTONS: f32 = 6.0;
+        const PANEL_BUTTONS: f32 = 7.0;
         let item = ui.spacing().item_spacing.x;
         let right = PANEL_BUTTONS * (side + item) + t.spacing.item_x;
         let bar_width = (ui.available_width() - right).max(120.0);
@@ -425,6 +430,12 @@ pub fn toolbar(
         if limits_button.clicked() {
             actions.push(Action::ToggleLimits);
         }
+        actions.extend(crate::downloads::panel::toolbar_button(
+            ui,
+            t,
+            state.downloads_open,
+            state.downloads_progress,
+        ));
         actions.extend(crate::usage_window::toolbar_button(ui, t, state.usage_open));
         actions.extend(crate::plugin_panel::toolbar_button(
             ui,

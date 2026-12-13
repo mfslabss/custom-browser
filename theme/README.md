@@ -58,6 +58,7 @@ Web pages are not editable this way yet; the editor covers the browser's own con
 | color | `backdrop_top`, `backdrop_bottom` | The app background: a gradient seen on the new-tab page and behind the tabs |
 | color | `backdrop_dim` | Laid over a background picture so text stays readable (the alpha digits set how much) |
 | color | `shadow` | Soft shadows under menus, popups, tiles and the selected tab |
+| color | `progress` | The filled part of a download's progress bar |
 | size | `toolbar_height` | Full toolbar height, padding included |
 | size | `border_width` | Lines and outlines |
 | size | `widget_min_height`, `icon` | Smallest button height; checkbox and spinner size |
@@ -67,6 +68,8 @@ Web pages are not editable this way yet; the editor covers the browser's own con
 | size | `address_bar_height` | Height of the address bar |
 | size | `library_panel_width` | Width of the bookmarks and history panel |
 | size | `shadow_blur` | How far soft shadows spread. `0` (the default) turns off all the soft effects: shadows, the address bar's glow and curved tab corners. The Polished plugin pack turns them on |
+| size | `downloads_panel_width` | Width of the Downloads panel |
+| size | `preview_height` | Tallest a file preview gets in the Downloads panel |
 | spacing | `item_x`, `item_y` | Gap between neighbouring items |
 | spacing | `toolbar_padding_x`, `toolbar_padding_y` | Space inside the toolbar's edges |
 | spacing | `button_padding_x`, `button_padding_y` | Space around a button's label |
