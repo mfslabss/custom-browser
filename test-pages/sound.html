@@ -1,0 +1,45 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Sound test</title>
+<style>body{font:15px sans-serif;max-width:640px;margin:.5em auto}h1,h2{margin:.3em 0;font-size:1.1em}button{font:inherit;padding:.4em .8em;margin:.2em}p.r{font-weight:bold}</style>
+<h1>Sound test</h1>
+<p>Click each button. The result line under it says PASS or FAIL.</p>
+
+<h2>1. WAV file</h2>
+<audio id="a1" src="media/tone.wav"></audio>
+<button onclick="run('a1','r1')">Play WAV</button>
+<p class="r" id="r1">not run</p>
+
+<h2>2. Ogg Vorbis file</h2>
+<audio id="a2" src="media/tone.ogg"></audio>
+<button onclick="run('a2','r2')">Play Ogg</button>
+<p class="r" id="r2">not run</p>
+
+<h2>3. WebM video (VP8)</h2>
+<video id="a3" src="media/ball.webm" width="320" height="180" muted></video>
+<button onclick="run('a3','r3')">Play video</button>
+<p class="r" id="r3">not run</p>
+
+<h2>4. Web Audio beep</h2>
+<button onclick="beep()">Beep</button>
+<p class="r" id="r4">not run</p>
+
+<script>
+function run(id, out) {
+  const m = document.getElementById(id), r = document.getElementById(out);
+  r.textContent = 'trying...';
+  m.onerror = () => r.textContent = 'FAIL: error ' + (m.error && m.error.code);
+  m.onended = () => r.textContent = 'PASS (played to the end, ' + m.duration.toFixed(1) + 's)';
+  m.play().then(() => r.textContent = 'playing...').catch(e => r.textContent = 'FAIL: ' + e);
+}
+function beep() {
+  const r = document.getElementById('r4');
+  try {
+    const c = new AudioContext(), o = c.createOscillator(), g = c.createGain();
+    g.gain.value = 0.2; o.connect(g); g.connect(c.destination); o.start();
+    o.stop(c.currentTime + 1);
+    o.onended = () => r.textContent = 'PASS (beep finished)';
+    r.textContent = 'beeping...';
+  } catch (e) { r.textContent = 'FAIL: ' + e; }
+}
+</script>
