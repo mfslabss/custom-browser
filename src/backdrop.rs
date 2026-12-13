@@ -32,6 +32,12 @@ pub const PATH_ENV: &str = "CUSTOM_BROWSER_BACKDROP";
 /// The longest side a backdrop picture is kept at, in pixels. Bigger pictures are shrunk
 /// once when they load, which keeps memory use down (a 4K picture would be 33 MB; at 1920 pixels it is 15 MB).
 pub const MAX_SIDE: u32 = 1920;
+/// The sizes offered in the theme panel, longest side in pixels. 0 means the original size
+/// (for a video, up to [`VIDEO_ORIGINAL`]).
+pub const SIZES: [u32; 5] = [1280, 1920, 2560, 3840, 0];
+/// What "Original" means for a video: its frames are never decoded bigger than this.
+#[cfg(feature = "media")]
+pub const VIDEO_ORIGINAL: u32 = 3840;
 
 /// The backdrop settings file. Without [`PATH_ENV`] it sits next to the search settings,
 /// which makes it `settings/backdrop.json` unless those were moved too.
@@ -67,9 +73,13 @@ pub enum Fit {
 }
 
 /// The contents of `settings/backdrop.json`, and the `backdrop` part of a backdrop pack.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    /// The longest side the picture or video is kept at, in pixels; 0 is the original
+    /// size. Bigger looks sharper but uses more memory and (for video) CPU.
+    #[serde(skip_serializing_if = "is_default_size")]
+    pub max_size: u32,
     pub source: Source,
     /// The picture file, for `"source": "image"`.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -85,6 +95,22 @@ pub struct Settings {
 
 fn is_default_fit(fit: &Fit) -> bool {
     *fit == Fit::default()
+}
+
+fn is_default_size(size: &u32) -> bool {
+    *size == MAX_SIDE
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            max_size: MAX_SIDE,
+            source: Source::None,
+            image: String::new(),
+            item: String::new(),
+            fit: Fit::default(),
+        }
+    }
 }
 
 impl Settings {
@@ -133,6 +159,8 @@ pub struct Backdrop {
     /// The playing video wallpaper, if there is one (`media` builds only).
     #[cfg(feature = "media")]
     video: Option<crate::backdrop_video::Player>,
+    /// The window is hidden or minimised, so a video wallpaper should stay paused.
+    paused: bool,
     pending: Option<Receiver<Loaded>>,
     /// The blur the current picture was made with, and the one wanted now.
     loaded_blur: f32,
@@ -160,6 +188,7 @@ impl Backdrop {
             texture: None,
             #[cfg(feature = "media")]
             video: None,
+            paused: false,
             pending: None,
             loaded_blur: 0.0,
             wanted_blur: 0.0,
@@ -171,6 +200,16 @@ impl Backdrop {
     /// A picture is showing.
     pub fn has_picture(&self) -> bool {
         self.texture.is_some() || self.has_video()
+    }
+
+    /// Pause the video wallpaper while the window is hidden or minimised, and resume it
+    /// when it shows again. Does nothing in a build without the `media` feature.
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+        #[cfg(feature = "media")]
+        if let Some(video) = &self.video {
+            video.set_paused(paused);
+        }
     }
 
     /// A video wallpaper is playing.
@@ -211,9 +250,8 @@ impl Backdrop {
             .spawn(move || {
                 let loaded = find(&settings).and_then(|found| match found {
                     None => Ok((None, String::new(), None)),
-                    Some(found) => {
-                        decode(&found.image, blur).map(|p| (Some(p), found.note, found.video))
-                    }
+                    Some(found) => decode(&found.image, blur, settings.max_size)
+                        .map(|p| (Some(p), found.note, found.video)),
                 });
                 let _ = tx.send(loaded);
                 wake();
@@ -285,9 +323,13 @@ impl Backdrop {
                         match crate::backdrop_video::Player::start(
                             file,
                             self.loaded_blur,
+                            self.settings.max_size,
                             self.wake.clone(),
                         ) {
-                            Ok(player) => self.video = Some(player),
+                            Ok(player) => {
+                                player.set_paused(self.paused);
+                                self.video = Some(player);
+                            }
                             Err(e) => eprintln!("backdrop video: {e}"),
                         }
                     }
@@ -505,14 +547,18 @@ pub struct Picture {
 
 /// Read and decode a picture file, shrinking it to fit [`MAX_SIDE`]. `blur` (the
 /// `backdrop.blur` token) shrinks it further, so the GPU's smooth stretching softens it.
-pub fn decode(path: &Path, blur: f32) -> Result<Picture, String> {
+pub fn decode(path: &Path, blur: f32, max_size: u32) -> Result<Picture, String> {
     let image = image::ImageReader::open(path)
         .and_then(|r| r.with_guessed_format())
         .map_err(|e| format!("cannot open {}: {e}", path.display()))?
         .decode()
         .map_err(|e| format!("cannot read the picture {}: {e}", file_name(path)))?;
     let longest = image.width().max(image.height()).max(1);
-    let mut target = longest.min(MAX_SIDE);
+    let mut target = if max_size == 0 {
+        longest
+    } else {
+        longest.min(max_size)
+    };
     if blur > 0.0 {
         // Each point of blur halves the detail a bit more; 64 keeps about 1/33 of it.
         target = ((target as f32) / (1.0 + blur / 2.0)).max(16.0) as u32;
@@ -1394,11 +1440,26 @@ mod tests {
         let dir = temp_dir("decode");
         let path = dir.join("big.png");
         write_png(&path, 3000, 1500);
-        let picture = decode(&path, 0.0).unwrap();
+        let picture = decode(&path, 0.0, MAX_SIDE).unwrap();
         assert_eq!(picture.size, [1920, 960]);
         assert_eq!(picture.rgba.len(), 1920 * 960 * 4);
-        let blurred = decode(&path, 8.0).unwrap();
+        let blurred = decode(&path, 8.0, MAX_SIDE).unwrap();
         assert_eq!(blurred.size[0], 384);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+
+    #[test]
+    fn default_size_is_not_written_and_others_round_trip() {
+        let settings = Settings::default();
+        assert_eq!(settings.max_size, 1920);
+        assert!(!settings.to_file_text().contains("max_size"));
+        let big = Settings::parse(r#"{ "max_size": 3840 }"#).unwrap();
+        assert_eq!(Settings::parse(&big.to_file_text()).unwrap().max_size, 3840);
+        assert_eq!(Settings::parse("{}").unwrap().max_size, 1920);
     }
 }

@@ -512,6 +512,7 @@ impl Themes {
                     source,
                     image: String::new(),
                     item,
+                    max_size: backdrop.settings.max_size,
                     fit: backdrop.settings.fit,
                 },
                 blur,
@@ -543,7 +544,32 @@ fn fit_row(ui: &mut Ui, backdrop: &mut Backdrop) {
 }
 
 /// What the background is doing: loading, a note, or a problem.
-fn background_status(ui: &mut Ui, backdrop: &Backdrop, _blur: f32) {
+fn background_status(ui: &mut Ui, backdrop: &mut Backdrop, blur: f32) {
+    let current = backdrop.settings.max_size;
+    let label = |size: u32| match size {
+        0 => "Original".to_owned(),
+        n => format!("{n} px"),
+    };
+    ui.horizontal(|ui| {
+        ui.label("Resolution");
+        let mut chosen = current;
+        egui::ComboBox::from_id_salt("backdrop-resolution")
+            .selected_text(label(current))
+            .show_ui(ui, |ui| {
+                for size in crate::backdrop::SIZES {
+                    ui.selectable_value(&mut chosen, size, label(size));
+                }
+            });
+        if chosen != current {
+            let mut settings = backdrop.settings.clone();
+            settings.max_size = chosen;
+            backdrop.set(settings, blur);
+        }
+    });
+    ui.weak(
+        "Longest side of the picture or video. Higher is sharper but uses more memory, and a \
+         video also more CPU. Original is capped at 3840 px for video.",
+    );
     ui.horizontal_wrapped(|ui| {
         if backdrop.loading() {
             ui.spinner();

@@ -1158,7 +1158,13 @@ impl App {
     }
 
     /// Tell the frame clock whether the window is in front and whether it can be seen.
-    fn update_pacer(&self) {
+    fn update_pacer(&mut self) {
+        // A hidden or minimised window pauses the video wallpaper (nothing to see).
+        let minimized = self
+            .gfx
+            .as_ref()
+            .is_some_and(|g| g.window.is_minimized().unwrap_or(false));
+        self.backdrop.set_paused(self.window_occluded || minimized);
         if let Some(browser) = &self.browser {
             browser
                 .pacer()
@@ -1557,7 +1563,11 @@ impl ApplicationHandler<AppEvent> for App {
                 println!("close requested, exiting");
                 event_loop.exit();
             }
-            WindowEvent::Resized(size) => gfx.resize(size.width, size.height),
+            WindowEvent::Resized(size) => {
+                gfx.resize(size.width, size.height);
+                // Windows reports a minimised window as a resize (to nothing).
+                self.update_pacer();
+            }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 if let Some(browser) = &mut self.browser {
                     browser.set_scale_factor(scale_factor);
