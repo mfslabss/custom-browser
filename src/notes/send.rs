@@ -285,7 +285,7 @@ fn write_png(path: &Path, shot: &Screenshot) -> Result<(), String> {
     for line in shot.rgba.chunks_exact(row).rev() {
         pixels.extend_from_slice(line);
     }
-    for p in pixels.chunks_exact_mut(4) {
+    for p in pixels.as_chunks_mut::<4>().0 {
         p[3] = 255;
     }
     writer.write_image_data(&pixels).map_err(|e| fail(&e))
