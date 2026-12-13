@@ -35,6 +35,8 @@ pub enum Action {
     FocusPage,
     /// Turn the theme editor's edit mode on or off.
     ToggleEditor,
+    /// Open or close the Plugins panel.
+    TogglePlugins,
 }
 
 /// What the chrome remembers between frames.
@@ -48,6 +50,8 @@ pub struct ChromeState {
     pub submit_address: bool,
     /// The theme editor is in edit mode (the toolbar's Theme button shows as pressed).
     pub editing: bool,
+    /// The Plugins panel is open (its toolbar button shows as pressed).
+    pub plugins_open: bool,
     /// Every part of the chrome drawn this frame and where, back to front, so the theme
     /// editor can tell what was clicked.
     pub regions: Vec<(Rect, Element)>,
@@ -277,6 +281,11 @@ pub fn toolbar(
         if theme_button.clicked() {
             actions.push(Action::ToggleEditor);
         }
+        actions.extend(crate::plugin_panel::toolbar_button(
+            ui,
+            t,
+            state.plugins_open,
+        ));
         address_bar(ui, t, webview, state, actions);
     });
 }

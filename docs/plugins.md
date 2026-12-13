@@ -5,8 +5,9 @@ This is the plan for plugins and the plugin marketplace. It follows the project 
 code") and the rule that the browser stays as light as possible.
 
 Short version: start with plugins that are **just data files** (a theme, a search engine),
-installed by a small command, with **no plugin code running inside the browser**. Add a
-free catalog on GitHub next. Leave real code plugins (WASM) for much later.
+installed by a small command or the Plugins panel, with **no plugin code running inside
+the browser**. A catalog lists the packs (section 6). Leave real code plugins (WASM) for
+much later. Section 7 says what each plugin you want in the catalog would take.
 
 ## 1. What a plugin is
 
@@ -129,29 +130,238 @@ without changing the format. There is no server code to run or pay for.
 
 | Stage | What | Size | Status |
 | --- | --- | --- | --- |
-| **1** | Theme and search packs as JSON, `plugins/` folder, `plugin` command: list, install from a file or `https://` address, use, remove | Small, no new crates | **Built** (this PR) |
-| 2 | Free catalog on GitHub: `plugin search`, `plugin install <id>` with fingerprint check, `plugin update` | Small | Designed |
-| 3 | A "Plugins" panel inside the browser to browse, install and switch packs with clicks | Medium | Designed; wait until the toolbar work settles |
-| 4 | More pack kinds, each with its hook in the browser: filter lists (adblock-rust), backgrounds, sounds, icons, declarative mods (.yml), WireGuard `.conf`; `.zip` packs | Medium per kind | Designed |
+| **1** | Theme and search packs as JSON, `plugins/` folder, `plugin` command: list, install from a file or `https://` address, use, remove | Small, no new crates | **Built** (PR 6) |
+| **2** | Catalog: `catalog/catalog.json` with a SHA-256 fingerprint per pack, `plugin search`, `plugin install <id>`, `plugin update` | Small, no new crates | **Built** |
+| **3** | A **Plugins** panel inside the browser to browse, install, switch, update and remove packs with clicks | Small | **Built** (first version) |
+| 4 | More pack kinds, each with its hook in the browser: filter lists, backdrops, sounds, icons, declarative mods (.yml), WireGuard `.conf`; `.zip` packs | Medium per kind | Designed, see section 7 |
 | 5 | Code mods in a WASM sandbox with a permission list; signed catalog entries | Large | Only if packs are not enough |
 
-Recommendation: finish stage 1, then build stage 2 (the catalog) next, since it is small
-and makes it a real marketplace. Stage 3 waits for the bookmarks/history toolbar work to
-land so the panel fits in with it.
+## 6. Using the catalog and the Plugins panel
 
-## 6. Using stage 1
+**In the browser:** click **Plugins** in the toolbar (or press Ctrl+Shift+P). A panel opens
+on the right with every pack in the catalog. Click **Install**, then **Use**. A theme
+changes at once; a search engine is used from your next search. **Update to …** shows up
+when the catalog has a newer version, and **Remove** deletes a pack (the look and search
+engine it set stay until you pick another). The bottom of the panel lists the plugins
+that are planned but not built yet.
 
-From the `custom-browser` folder (PowerShell or Command Prompt):
+**From the command line** (PowerShell or Command Prompt, in the `custom-browser` folder):
 
 ```
-cargo run -- plugin install docs/plugin-examples/midnight.plugin.json
+cargo run -- plugin search
+cargo run -- plugin install midnight
 cargo run -- plugin use midnight
+cargo run -- plugin update
 cargo run -- plugin list
-cargo run
 ```
 
-`plugin install` also takes an `https://` address of a `.plugin.json` file. To go back to
-the look you had before your first pack, copy `theme/tokens.backup.json` over
-`theme/tokens.json`. `plugin remove midnight` deletes the installed pack but does not
-change the active look. The two example
-packs are in [`docs/plugin-examples/`](plugin-examples/).
+`plugin install` still takes a file or an `https://` address of a `.plugin.json` file
+too. To go back to the look you had before your first pack, copy
+`theme/tokens.backup.json` over `theme/tokens.json`.
+
+**Where the catalog is.** For now it is the [`catalog/`](../catalog/) folder in this
+repository: `catalog.json` plus the pack files in `catalog/packs/`. Which catalog the
+browser reads is set in [`settings/plugins.json`](../settings/plugins.json). Pack
+addresses inside the catalog are relative to it, so to read the catalog straight from
+GitHub instead, change that file to:
+
+```json
+{
+  "catalog": "https://raw.githubusercontent.com/mfslabss/custom-browser/main/catalog/catalog.json"
+}
+```
+
+(this needs the repository to be public, or the catalog moved to its own public
+repository such as `mfslabss/custom-browser-plugins`). The `CUSTOM_BROWSER_CATALOG`
+environment variable overrides the setting for a single run.
+
+**Adding a pack to the catalog.** Put the `.plugin.json` file in `catalog/packs/`, add an
+entry to `catalog.json`, and run `cargo test`: it fails with a message if a fingerprint
+is wrong. The fingerprint is the file's SHA-256 (in PowerShell:
+`Get-FileHash catalog\packs\x.plugin.json`, then write it in lowercase). Git is told not
+to change line endings in `catalog/` (see `.gitattributes`), because that would change
+the fingerprint.
+
+**How it stays light.** The panel does nothing until you open it. Reading the catalog or
+installing runs on a short thread that ends when it is done, so the window never
+freezes and nothing runs in the background. The fingerprint check uses `sha2`, which
+Servo already builds, so no new crates were added.
+
+## 7. The catalog plan: what each planned plugin needs
+
+These are the plugins you want in the catalog. For each: what it is in plain words, what
+it would take, and whether it should be a plugin at all. "Hook" means the spot in the
+browser's own code that we write once (section 1); "pack" means a data file; "native" means
+Rust code compiled into the browser, switched on or off by a setting.
+
+Good news found while planning: Servo 0.9 already has most of the hooks these need. It
+lets the browser **look at every web request before it is sent and cancel it**
+(`WebViewDelegate::load_web_resource`), **add CSS and scripts to pages**
+(`UserContentManager`), **send traffic through a proxy** (the
+`network_http(s)_proxy_uri` settings), and has a **built-in devtools server**
+(`devtools_server_enabled`). So several items below are mostly "connect Servo's switch
+to a setting", not "build it from scratch".
+
+### Ad blocker (plugin: filter-list packs + one core hook)
+
+- **What:** stops ads from loading.
+- **How:** use Brave's open-source `adblock` crate (the engine Brave's own browser uses,
+  version 0.13, MPL-2.0). It reads the standard filter lists (EasyList and friends). The
+  browser asks it about each request through Servo's request hook and cancels the
+  matching ones. Hiding leftover empty ad boxes ("cosmetic filtering") adds CSS through
+  `UserContentManager` and can come second.
+- **Plugin or core?** Split. The **engine** is a small core hook behind a setting (and
+  behind a Cargo feature, so it costs nothing when off). The **filter lists** are packs
+  (a new `filters` kind), so you can add, remove and update lists from the catalog.
+- **Cost:** a new crate, a few MB of memory per big list, and a tiny check per request.
+  Off by default would be pointless for most people, so "on with EasyList" is likely
+  the right default once built.
+- **Platforms:** all. **Risk:** low. **Effort:** medium. **Do it first.**
+
+### Tracker blocker (same engine, different lists)
+
+- **What:** stops trackers (analytics, fingerprinting scripts, "like" buttons that follow
+  you around).
+- **How:** the same `adblock` engine with privacy lists (EasyPrivacy, or Disconnect's
+  list), plus a few cheap core switches: block third-party cookies and strip tracking
+  parts from links (`utm_…`, `fbclid`).
+- **Plugin or core?** Ships with the ad blocker: same hook, its own filter packs, its own
+  on/off switch in the panel.
+- **Platforms:** all. **Risk:** low. **Effort:** small once the ad blocker exists.
+
+### Devtools (core switch, not a plugin)
+
+- **What:** inspect a page's HTML, CSS, console and network.
+- **How:** Servo has its own devtools server that speaks Firefox's debugging protocol.
+  The browser only needs a setting that turns it on (`devtools_server_enabled`, listening
+  on `127.0.0.1:7000`); you then connect from Firefox's `about:debugging` page. A catalog
+  entry would just be the switch with instructions.
+- **What is hard:** building our *own* devtools window inside the browser is a very
+  large project (Chrome's and Firefox's took years). Not realistic; use Firefox's.
+- **Platforms:** all. **Risk:** low if it only listens on your own computer and is off
+  by default. **Effort:** small. Could even come before the ad blocker.
+
+### Wallpaper Engine and Lively Wallpaper backdrop (Windows only)
+
+- **What:** your animated desktop wallpaper shows behind (or through) the browser.
+- **Facts:** both programs are Windows only. Wallpaper Engine is a paid Steam app with
+  its own closed scene format and no public API for other apps. Lively Wallpaper is free
+  and open source (GPL-3) and plays web pages and videos as wallpapers.
+- **Realistic approach, in steps:**
+  1. **Backdrop packs (all platforms):** a new `backdrop` pack kind, an image (later a
+     video or shader) drawn behind the start page and empty areas. Cheap, and useful on
+     its own.
+  2. **See-through mode (Windows):** let the toolbar and start page be transparent or
+     use Windows 11's Mica/Acrylic look, so whatever Wallpaper Engine or Lively draws on
+     the desktop shows through. This works with both programs **without touching
+     their code**, which is the safe way to "integrate". Needs a small change to how the
+     window is created and drawn (winit supports a transparent window and the Windows
+     backdrop types).
+  3. **Import a wallpaper (maybe):** Lively's web wallpapers (a folder with
+     `LivelyInfo.json` and an HTML page) and Wallpaper Engine's "web" type wallpapers
+     could be shown as a live backdrop by a hidden Servo page. Wallpaper Engine's
+     "scene" and "video" types cannot (closed format / your own Workshop downloads).
+     This costs CPU and GPU all the time, which goes against "lightweight", so it should
+     be opt-in and pause when the window is hidden.
+- **Plugin or core?** Backdrop is a pack kind with a core hook; see-through is a native
+  Windows setting. **Risk:** low. **Effort:** step 1 small, step 2 medium, step 3 large.
+
+### Windhawk UI integration (Windows only)
+
+- **What:** Windhawk is a Windows tool that changes how Windows and other programs look
+  and behave by injecting small mods into them.
+- **The honest catch:** Windhawk's UI mods change standard Windows controls (taskbar,
+  Explorer, Win32/XAML windows). Our toolbar is drawn by egui, not by Windows controls,
+  so most Windhawk mods will not affect it, and we should not add anything that injects
+  code into the browser.
+- **Realistic approach:** make the browser **follow the Windows look** that Windhawk
+  users change: the Windows accent colour, light/dark mode, the Mica backdrop and the
+  title bar. That is a native "Follow Windows" option in the theme layer (reads Windows
+  settings, writes tokens). A Windhawk mod author can also restyle the browser simply by
+  writing `theme/tokens.json`, which already reloads live. A catalog entry could list
+  Windhawk mods known to work well alongside it.
+- **Risk:** low. **Effort:** small to medium.
+
+### Linux ricing UI integrator (Linux only)
+
+- **What:** "ricing" is styling your Linux desktop. This makes the browser match it
+  automatically.
+- **How:** read the colours your desktop tools already produce and turn them into
+  tokens: pywal / wallust (`~/.cache/wal/colors.json`), matugen, GTK and KDE colour
+  schemes, and the Hyprland / Sway / i3 configs. Then watch those files, so the browser
+  re-colours when you change your wallpaper. Also follow the desktop's light/dark
+  setting (the freedesktop "color-scheme" setting).
+- **Plugin or core?** A small native module, Linux only, off unless you turn it on. It
+  only *writes tokens*, so it reuses the theme system and its live reload. Later, the
+  mapping rules ("pywal colour 4 becomes the accent") can be a pack so people can share
+  their own.
+- **Risk:** low. **Effort:** small for pywal, medium to cover many desktops.
+
+### VPN (hard; start with a proxy setting)
+
+- **What:** sends the browser's traffic through another server, so websites see that
+  server's address instead of yours.
+- **The honest part:** a VPN needs a **server**. A plugin cannot give you one; you need
+  a VPN provider (or your own server). A full system VPN also needs an admin-installed
+  network driver, which a browser should not do.
+- **Realistic approach, in steps:**
+  1. **Proxy setting (core, small):** Servo already supports an HTTP/HTTPS proxy. Expose
+     it as a setting. Most VPN apps and providers offer a proxy, so this covers a lot.
+  2. **WireGuard pack (later, native):** you add your provider's WireGuard `.conf` file
+     as a pack. The browser runs a WireGuard tunnel in user space (for example with
+     Cloudflare's `boringtun` crate) only while it is open, and points its proxy setting
+     at it. No driver, no admin rights, only the browser's traffic.
+- **Risks:** leaks (DNS lookups or other traffic that skips the tunnel), keeping crypto
+  code up to date, and users trusting it more than they should. It must be native code,
+  never a sandboxed or third-party plugin. **Effort:** step 1 small, step 2 large.
+
+### Agentic AI integration (hard; last)
+
+- **What:** an AI model reads pages and does things for you (summarise, fill forms,
+  click through steps).
+- **What it needs:** reading page text (Servo can run a script in the page and return
+  the result), sending that text to a model (your own API key for a hosted model, or a
+  local one such as Ollama), and, for real "agent" actions, clicking and typing in pages.
+- **The honest risks:** this is the most powerful permission a plugin could have.
+  Web pages can contain hidden text that tries to hijack the AI ("prompt injection"), so
+  an agent that can act must ask you before anything important (logging in, buying,
+  sending). It also sends what you read to whoever runs the model.
+- **Realistic approach:** wait until the permission system (stage 5) exists. Start with
+  a read-only "ask about this page" button that only runs when you click it, then add
+  actions one at a time, each needing your confirmation. Built as a WASM mod with the
+  `page-content` and `network` permissions, or as an optional native module.
+- **Effort:** large. **Do it last.**
+
+### Not plugins: built into the browser
+
+- **Resource limiter (core, being built in another thread).** Caps on memory and CPU,
+  and pausing background tabs. It belongs in the core because it must work even with
+  no plugins installed, and plugins must not be able to turn it off. Plugins will be
+  *subject* to it (it is the plan's `HardwareBudget` hook).
+- **Custom UI creator (core, planned).** The next step after the visual theme editor.
+  Today the editor changes colours and sizes. The UI creator would also let you change
+  the **layout**: move, hide or reorder toolbar buttons, put tabs on the side or the
+  bottom, choose which buttons exist, and save the result as a `layout` section next to
+  the tokens. A layout plus tokens can then be shared as a `theme` pack in the catalog,
+  so the creator and the marketplace feed each other. Building it means the toolbar
+  is drawn from a list of parts instead of fixed code, which is a medium-sized change to
+  `chrome.rs`; best done after the bookmarks and drawing-speed work has settled.
+
+### Recommended build order
+
+Cheapest and most useful first:
+
+1. **Devtools switch.** Tiny: one setting that turns on what Servo already has.
+2. **Ad blocker + tracker blocker.** The biggest everyday win; one engine, filter lists
+   as packs, so it also proves out the "pack kind + core hook" pattern.
+3. **Proxy setting.** Small, and the first half of the VPN.
+4. **Backdrop packs, then Windows see-through mode.** This is what makes Wallpaper
+   Engine and Lively show behind the browser.
+5. **Follow Windows look (Windhawk-friendly) and the Linux ricing integrator.** Both
+   just write tokens, so they are small once the theme layer has a "follow the system"
+   mode.
+6. **Custom UI creator** (core), after the toolbar work settles.
+7. **WireGuard VPN pack.** Large and security-sensitive.
+8. **WASM mods with permissions, then the AI agent** on top of them.
+
+The resource limiter is not in this list because it is core work already under way.

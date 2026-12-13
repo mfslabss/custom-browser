@@ -15,9 +15,11 @@
 
 mod address;
 mod browser;
+mod catalog;
 mod chrome;
 mod editor;
 mod input;
+mod plugin_panel;
 mod plugins;
 mod search;
 mod theme;
@@ -61,6 +63,8 @@ enum AppEvent {
     /// The tokens file changed on disk.
     /// Boxed because a full set of tokens is much bigger than the other events.
     TokensReloaded(Box<theme::watch::Reload>),
+    /// A job started from the Plugins panel finished.
+    PluginJobDone,
 }
 
 /// The tokens in use, and a problem with the tokens file to show in the toolbar, if any.
@@ -175,6 +179,7 @@ impl Gfx {
         browser: Option<&Browser>,
         theme: &mut ThemeState,
         editor: &mut Editor,
+        plugin_panel: &mut plugin_panel::PluginPanel,
         tokens_file: &str,
         chrome_state: &mut ChromeState,
     ) -> FrameReport {
@@ -225,6 +230,7 @@ impl Gfx {
         chrome_state.regions.clear();
         chrome_state.editing = editor.open;
         chrome_state.editor_toggle = None;
+        chrome_state.plugins_open = plugin_panel.open;
         let output = ctx.run_ui(raw_input, |ui| {
             if editor.open {
                 // The editor keeps egui's own dark look rather than the tokens, so it stays
@@ -245,6 +251,7 @@ impl Gfx {
                     });
             }
             let tokens = &theme.tokens;
+            plugin_panel.show(ui, tokens);
             let mut chrome_area = egui::Rect::NOTHING;
             if let Some(browser) = browser {
                 let tabs = egui::Panel::top("tabs")
@@ -456,6 +463,7 @@ struct App {
     /// Where the tokens file is, for saving edits from the theme editor.
     tokens_path: std::path::PathBuf,
     editor: Editor,
+    plugin_panel: plugin_panel::PluginPanel,
     gfx: Option<Gfx>,
     browser: Option<Browser>,
     chrome: ChromeState,
@@ -512,6 +520,13 @@ impl App {
 
     /// Carry out something the person asked for in the chrome or with a shortcut.
     fn apply(&mut self, action: Action) {
+        if action == Action::TogglePlugins {
+            self.plugin_panel.toggle();
+            if let Some(gfx) = &self.gfx {
+                gfx.window.request_redraw();
+            }
+            return;
+        }
         if action == Action::ToggleEditor {
             self.editor.toggle();
             if !self.editor.open && self.editor.has_unsaved_changes() {
@@ -562,7 +577,7 @@ impl App {
                 browser.select((browser.active_index() + count - 1) % count);
             }
             Action::FocusAddressBar => self.chrome.focus_address = true,
-            Action::ToggleEditor => {}
+            Action::ToggleEditor | Action::TogglePlugins => {}
             Action::FocusPage => {
                 if let Some(gfx) = &self.gfx {
                     gfx.egui_state
@@ -680,6 +695,7 @@ fn shortcut(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
             "l" => Some(Action::FocusAddressBar),
             "r" => Some(Action::Reload),
             "e" if mods.shift_key() => Some(Action::ToggleEditor),
+            "p" if mods.shift_key() => Some(Action::TogglePlugins),
             "[" if mac => Some(Action::Back),
             "]" if mac => Some(Action::Forward),
             _ => None,
@@ -751,6 +767,19 @@ impl ApplicationHandler<AppEvent> for App {
                             webview.load(url);
                         }
                     }
+                }
+            }
+            AppEvent::PluginJobDone => {
+                if self.plugin_panel.poll() {
+                    let (search, error) = search::load(&search::settings_path());
+                    if let Some(err) = error {
+                        eprintln!("search: {err}");
+                    }
+                    println!("search: {}", search.name());
+                    self.search = search;
+                }
+                if let Some(gfx) = &self.gfx {
+                    gfx.window.request_redraw();
                 }
             }
             // Edits from the theme editor that are not saved yet win over the file; the
@@ -887,6 +916,7 @@ impl ApplicationHandler<AppEvent> for App {
                     self.browser.as_ref(),
                     &mut self.theme,
                     &mut self.editor,
+                    &mut self.plugin_panel,
                     &tokens_file,
                     &mut self.chrome,
                 );
@@ -954,6 +984,12 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
         theme: ThemeState { tokens, error },
         tokens_path,
         editor: Editor::default(),
+        plugin_panel: plugin_panel::PluginPanel::new({
+            let proxy = event_loop.create_proxy();
+            move || {
+                let _ = proxy.send_event(AppEvent::PluginJobDone);
+            }
+        }),
         gfx: None,
         browser: None,
         chrome: ChromeState::default(),

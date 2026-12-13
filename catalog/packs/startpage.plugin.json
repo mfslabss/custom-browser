@@ -1,0 +1,12 @@
+{
+  "id": "startpage",
+  "name": "Startpage",
+  "version": "1.0.0",
+  "author": "custom-browser",
+  "description": "Search with Startpage, which shows Google results without tracking you.",
+  "kind": "search",
+  "search": {
+    "name": "Startpage",
+    "url": "https://www.startpage.com/do/search?q={query}"
+  }
+}

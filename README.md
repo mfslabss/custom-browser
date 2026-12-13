@@ -25,6 +25,8 @@ normal). Later runs start in seconds. To open a page straight away:
   closes it. Ctrl+Tab and Ctrl+Shift+Tab move between tabs. Links that open in a new
   window open in a new tab.
 - **Pages**: click, scroll and type in pages as usual.
+- **Plugins**: click **Plugins** (or press Ctrl+Shift+P) to install and switch themes and
+  search engines from the catalog. See [docs/plugins.md](docs/plugins.md).
 
 ## Changing the look
 
