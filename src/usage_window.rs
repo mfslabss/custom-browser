@@ -191,14 +191,15 @@ impl UsageWindow {
         area: egui::Rect,
         t: &Tokens,
         browser: Option<&Browser>,
-        limits: &Limits,
+        limits: &mut crate::limits::panel::LimitsPanel,
         editor_open: bool,
-    ) -> bool {
+    ) -> (bool, bool) {
         if !self.open {
-            return false;
+            return (false, false);
         }
         let mut open = true;
         let mut style_clicked = false;
+        let mut limits_changed = false;
         let width = t.size.usage_window_width;
         let frame = egui::Frame::window(&ctx.global_style())
             .fill(t.color.panel_background.into())
@@ -215,12 +216,23 @@ impl UsageWindow {
             .default_pos(area.right_top() + vec2(-12.0, 12.0))
             .show(ctx, |ui| {
                 ui.set_width(width - 2.0 * t.spacing.window_padding);
-                style_clicked = self.contents(ui, t, browser, limits, editor_open);
+                egui::ScrollArea::vertical()
+                    .max_height((area.height() - 60.0).max(200.0))
+                    .show(ui, |ui| {
+                        style_clicked = self.contents(ui, t, browser, &limits.limits, editor_open);
+                        heading(ui, t, "Change limits");
+                        limits_changed = limits.compact(ui);
+                        ui.label(
+                            RichText::new("Changes work at once and are saved.")
+                                .color(t.color.text_weak)
+                                .size(t.font.small),
+                        );
+                    });
             });
         if !open {
             self.toggle();
         }
-        style_clicked
+        (style_clicked, limits_changed)
     }
 
     fn contents(
