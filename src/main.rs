@@ -20,6 +20,7 @@ mod bookmarks;
 mod browser;
 mod catalog;
 mod chrome;
+mod downloads;
 mod editor;
 mod frame_stats;
 mod guides;
@@ -77,6 +78,8 @@ enum AppEvent {
     TokensReloaded(Box<theme::watch::Reload>),
     /// A job started from the Plugins panel finished.
     PluginJobDone,
+    /// A download has news (it started, finished, or a page load was checked).
+    Downloads,
 }
 
 /// The tokens in use, and a problem with the tokens file to show in the toolbar, if any.
@@ -121,6 +124,7 @@ struct PageTexture {
 struct SidePanels<'a> {
     plugins: &'a mut plugin_panel::PluginPanel,
     limits: &'a mut limits::panel::LimitsPanel,
+    downloads: &'a mut downloads::Downloads,
     usage: &'a mut usage_window::UsageWindow,
 }
 
@@ -229,6 +233,7 @@ impl Gfx {
         let SidePanels {
             plugins: plugin_panel,
             limits: limits_panel,
+            downloads,
             usage: usage_window,
         } = panels;
         let mut report = FrameReport::default();
@@ -280,6 +285,8 @@ impl Gfx {
         let mut limits_changed = false;
         chrome_state.editor_toggle = None;
         chrome_state.plugins_open = plugin_panel.open;
+        chrome_state.downloads_open = downloads.panel.open;
+        chrome_state.downloads_progress = downloads.progress();
         let mut output = ctx.run_ui(raw_input, |ui| {
             if editor.open {
                 // The editor keeps egui's own dark look rather than the tokens, so it stays
@@ -316,6 +323,7 @@ impl Gfx {
             }
             let tokens = &theme.tokens;
             plugin_panel.show(ui, tokens);
+            downloads::panel::show(downloads, ui, tokens);
             let mut chrome_area = egui::Rect::NOTHING;
             if let Some(browser) = browser {
                 let tabs = egui::Panel::top("tabs")
@@ -654,6 +662,8 @@ struct App {
     plugin_panel: plugin_panel::PluginPanel,
     /// Bookmarks and history.
     library: Library,
+    /// Downloaded files and the Downloads panel.
+    downloads: downloads::Downloads,
     gfx: Option<Gfx>,
     browser: Option<Browser>,
     chrome: ChromeState,
@@ -773,6 +783,13 @@ impl App {
 
     /// Carry out something the person asked for in the chrome or with a shortcut.
     fn apply(&mut self, action: Action) {
+        if action == Action::ToggleDownloads {
+            self.downloads.panel.toggle();
+            if let Some(gfx) = &self.gfx {
+                gfx.window.request_redraw();
+            }
+            return;
+        }
         if action == Action::TogglePlugins {
             self.plugin_panel.toggle();
             if let Some(gfx) = &self.gfx {
@@ -870,6 +887,7 @@ impl App {
             | Action::ToggleLimits
             | Action::ToggleUsage
             | Action::TogglePlugins
+            | Action::ToggleDownloads
             | Action::ToggleBookmark
             | Action::ShowLibrary(_)
             | Action::CloseLibrary
@@ -1065,6 +1083,8 @@ fn shortcut(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
             "r" => Some(Action::Reload),
             "e" if mods.shift_key() => Some(Action::ToggleEditor),
             "p" if mods.shift_key() => Some(Action::TogglePlugins),
+            // Ctrl+J, or Cmd+Shift+J on a Mac (Cmd+J is taken there), as in Chrome.
+            "j" if mac == mods.shift_key() => Some(Action::ToggleDownloads),
             "d" if !mods.shift_key() => Some(Action::ToggleBookmark),
             "o" if mods.shift_key() => Some(Action::ShowLibrary(Section::Bookmarks)),
             // Cmd+H hides the app on a Mac, so history is Cmd+Y there, as in Safari.
@@ -1122,10 +1142,15 @@ impl ApplicationHandler<AppEvent> for App {
             self.save_tokens();
         }
         self.library.save(Some(now));
-        let mut next = [self.editor.save_due(), self.library.save_due()]
-            .into_iter()
-            .flatten()
-            .min();
+        self.downloads.save(Some(now));
+        let mut next = [
+            self.editor.save_due(),
+            self.library.save_due(),
+            self.downloads.save_due(),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         // Redraw the chrome when egui asked to.
         if let Some(due) = self.chrome_repaint_at {
             if Instant::now() >= due {
@@ -1165,6 +1190,13 @@ impl ApplicationHandler<AppEvent> for App {
                     if browser.update() {
                         self.chrome.focus_address = false;
                     }
+                    let requests = browser.take_download_requests();
+                    if !requests.is_empty() {
+                        self.downloads.handle(requests);
+                        if let Some(gfx) = &self.gfx {
+                            gfx.window.request_redraw();
+                        }
+                    }
                     for (tab, query) in browser.take_searches() {
                         let target = browser
                             .tabs()
@@ -1180,6 +1212,13 @@ impl ApplicationHandler<AppEvent> for App {
                     }
                 }
                 self.record_history();
+            }
+            AppEvent::Downloads => {
+                if self.downloads.poll()
+                    && let Some(gfx) = &self.gfx
+                {
+                    gfx.window.request_redraw();
+                }
             }
             AppEvent::PluginJobDone => {
                 if self.plugin_panel.poll() {
@@ -1274,6 +1313,7 @@ impl ApplicationHandler<AppEvent> for App {
                     self.limits_panel.save();
                 }
                 self.library.save(None);
+                self.downloads.shutdown();
                 println!("close requested, exiting");
                 event_loop.exit();
             }
@@ -1346,6 +1386,7 @@ impl ApplicationHandler<AppEvent> for App {
                     SidePanels {
                         plugins: &mut self.plugin_panel,
                         limits: &mut self.limits_panel,
+                        downloads: &mut self.downloads,
                         usage: &mut self.usage_window,
                     },
                     &tokens_file,
@@ -1413,6 +1454,7 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
     }
     println!("search: {}", search.name());
     let library = Library::load(&store::data_dir());
+
     println!("bookmarks and history: {}", library::data_dir_display());
 
     let limits_path = limits::settings_path();
@@ -1428,6 +1470,13 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
     theme::watch::spawn(tokens_path.clone(), move |reload| {
         let _ = proxy.send_event(AppEvent::TokensReloaded(Box::new(reload)));
     });
+    let downloads = downloads::Downloads::load(&store::data_dir(), {
+        let proxy = event_loop.create_proxy();
+        move || {
+            let _ = proxy.send_event(AppEvent::Downloads);
+        }
+    });
+    println!("downloads: {}", downloads.folder().display());
     let mut app = App {
         proxy: event_loop.create_proxy(),
         limits_panel: limits::panel::LimitsPanel::new(limits, limits_path),
@@ -1448,6 +1497,7 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
             }
         }),
         library,
+        downloads,
         gfx: None,
         browser: None,
         chrome: ChromeState::default(),
