@@ -35,6 +35,11 @@ normal). Later runs start in seconds. To open a page straight away:
   them: click one to open it, middle-click or Ctrl+click for a new tab, `×` to delete it.
 - **History**: every web page you open is remembered. **History** in the toolbar (Ctrl+H,
   Cmd+Y on a Mac) lists them, most recent first, with a **Clear history…** button.
+- **Passwords**: click **Passwords** (or press Ctrl+Shift+K) to keep your logins in an
+  encrypted vault on this computer, locked with a master password. Copy a password, or
+  click **Fill** to type it into the page's login form. See
+  [docs/password-manager.md](docs/password-manager.md), including what it does and doesn't
+  protect you from.
 
 - **Downloads**: click a link to any kind of file (ZIP, EXE, ISO, PDF, Word, HEIC, MKV...)
   and it is saved to your Downloads folder. **Downloads** in the toolbar (Ctrl+J,
