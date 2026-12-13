@@ -81,6 +81,8 @@ pub struct Colors {
     pub bookmark_star: Color,
     /// A row in the bookmarks or history list under the pointer.
     pub list_row_hover: Color,
+    /// The filled part of a download's progress bar.
+    pub progress: Color,
 }
 
 impl Default for Colors {
@@ -118,6 +120,7 @@ impl Default for Colors {
             usage_meter_high: Color::rgb(0xff, 0xb4, 0x54),
             bookmark_star: Color::rgb(0xff, 0xcc, 0x4d),
             list_row_hover: Color::rgb(0x2c, 0x2c, 0x35),
+            progress: Color::rgb(0x7c, 0x9c, 0xff),
         }
     }
 }
@@ -148,6 +151,10 @@ pub struct Sizes {
     pub usage_meter_height: f32,
     /// Width of the bookmarks and history panel.
     pub library_panel_width: f32,
+    /// Width of the Downloads panel.
+    pub downloads_panel_width: f32,
+    /// Tallest a preview gets in the Downloads panel.
+    pub preview_height: f32,
 }
 
 impl Default for Sizes {
@@ -165,6 +172,8 @@ impl Default for Sizes {
             usage_window_width: 320.0,
             usage_meter_height: 6.0,
             library_panel_width: 320.0,
+            downloads_panel_width: 380.0,
+            preview_height: 320.0,
         }
     }
 }
@@ -283,7 +292,7 @@ impl Tokens {
 
     /// Every number token with its name and allowed range (`min..=max`), for range checks
     /// now and for a visual editor later.
-    pub fn numbers(&self) -> [NumberToken; 39] {
+    pub fn numbers(&self) -> [NumberToken; 41] {
         let (s, p, r, f) = (&self.size, &self.spacing, &self.rounding, &self.font);
         let n = |name, value, min, max| NumberToken {
             name,
@@ -314,6 +323,13 @@ impl Tokens {
                 100.0,
                 2000.0,
             ),
+            n(
+                "size.downloads_panel_width",
+                s.downloads_panel_width,
+                200.0,
+                2000.0,
+            ),
+            n("size.preview_height", s.preview_height, 60.0, 2000.0),
             n("spacing.item_x", p.item_x, 0.0, 100.0),
             n("spacing.item_y", p.item_y, 0.0, 100.0),
             // Margins and radii end up in egui types that hold whole numbers up to 127 / 255.
