@@ -26,6 +26,7 @@ mod history;
 mod input;
 mod library;
 mod limits;
+mod notes;
 mod page_context;
 mod plugin_panel;
 mod plugins;
@@ -75,6 +76,8 @@ enum AppEvent {
     TokensReloaded(Box<theme::watch::Reload>),
     /// A job started from the Plugins panel finished.
     PluginJobDone,
+    /// The page was read, or a note was sent, for the Notes panel.
+    NotesDone,
 }
 
 /// The tokens in use, and a problem with the tokens file to show in the toolbar, if any.
@@ -119,6 +122,7 @@ struct PageTexture {
 struct SidePanels<'a> {
     plugins: &'a mut plugin_panel::PluginPanel,
     limits: &'a mut limits::panel::LimitsPanel,
+    notes: &'a mut notes::NotesPanel,
 }
 
 /// What happened during one call to [`Gfx::render`].
@@ -224,6 +228,7 @@ impl Gfx {
         let SidePanels {
             plugins: plugin_panel,
             limits: limits_panel,
+            notes: notes_panel,
         } = panels;
         let mut report = FrameReport::default();
         let ctx = self.egui_state.egui_ctx().clone();
@@ -272,6 +277,7 @@ impl Gfx {
         let mut limits_changed = false;
         chrome_state.editor_toggle = None;
         chrome_state.plugins_open = plugin_panel.open;
+        chrome_state.notes_open = notes_panel.enabled().then_some(notes_panel.open);
         let output = ctx.run_ui(raw_input, |ui| {
             if editor.open {
                 // The editor keeps egui's own dark look rather than the tokens, so it stays
@@ -308,6 +314,7 @@ impl Gfx {
             }
             let tokens = &theme.tokens;
             plugin_panel.show(ui, tokens);
+            actions.extend(notes_panel.show(ui, tokens));
             let mut chrome_area = egui::Rect::NOTHING;
             if let Some(browser) = browser {
                 let tabs = egui::Panel::top("tabs")
@@ -615,6 +622,8 @@ struct App {
     tokens_path: std::path::PathBuf,
     editor: Editor,
     plugin_panel: plugin_panel::PluginPanel,
+    /// Export to note apps (see [`notes`]).
+    notes: notes::NotesPanel,
     /// Bookmarks and history.
     library: Library,
     gfx: Option<Gfx>,
@@ -734,10 +743,35 @@ impl App {
         None
     }
 
+    /// A copy of the page as it is drawn now, for a screenshot in an exported note.
+    fn page_screenshot(&self) -> Option<notes::Screenshot> {
+        let gfx = self.gfx.as_ref()?;
+        let size = gfx.page.as_ref()?.size;
+        let len = size.width as usize * size.height as usize * 4;
+        Some(notes::Screenshot {
+            width: size.width,
+            height: size.height,
+            rgba: gfx.page_pixels.get(..len)?.to_vec(),
+        })
+    }
+
     /// Carry out something the person asked for in the chrome or with a shortcut.
     fn apply(&mut self, action: Action) {
         if action == Action::TogglePlugins {
             self.plugin_panel.toggle();
+            if let Some(gfx) = &self.gfx {
+                gfx.window.request_redraw();
+            }
+            return;
+        }
+        if matches!(action, Action::ToggleNotes | Action::CaptureNote) {
+            let read = match action {
+                Action::ToggleNotes => self.notes.toggle(),
+                _ => self.notes.open,
+            };
+            if read && let Some(browser) = &self.browser {
+                self.notes.capture(browser.active(), self.page_screenshot());
+            }
             if let Some(gfx) = &self.gfx {
                 gfx.window.request_redraw();
             }
@@ -821,6 +855,8 @@ impl App {
             Action::ToggleEditor
             | Action::ToggleLimits
             | Action::TogglePlugins
+            | Action::ToggleNotes
+            | Action::CaptureNote
             | Action::ToggleBookmark
             | Action::ShowLibrary(_)
             | Action::CloseLibrary
@@ -1010,6 +1046,7 @@ fn shortcut(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
             "r" => Some(Action::Reload),
             "e" if mods.shift_key() => Some(Action::ToggleEditor),
             "p" if mods.shift_key() => Some(Action::TogglePlugins),
+            "s" if mods.shift_key() => Some(Action::ToggleNotes),
             "d" if !mods.shift_key() => Some(Action::ToggleBookmark),
             "o" if mods.shift_key() => Some(Action::ShowLibrary(Section::Bookmarks)),
             // Cmd+H hides the app on a Mac, so history is Cmd+Y there, as in Safari.
@@ -1126,7 +1163,16 @@ impl ApplicationHandler<AppEvent> for App {
                 }
                 self.record_history();
             }
+            AppEvent::NotesDone => {
+                if self.notes.poll()
+                    && let Some(gfx) = &self.gfx
+                {
+                    gfx.window.request_redraw();
+                }
+            }
             AppEvent::PluginJobDone => {
+                // A notes pack may have been turned on or removed.
+                self.notes.reload_pack();
                 if self.plugin_panel.poll() {
                     let (search, error) = search::load(&search::settings_path());
                     if let Some(err) = error {
@@ -1291,6 +1337,7 @@ impl ApplicationHandler<AppEvent> for App {
                     SidePanels {
                         plugins: &mut self.plugin_panel,
                         limits: &mut self.limits_panel,
+                        notes: &mut self.notes,
                     },
                     &tokens_file,
                     &mut self.chrome,
@@ -1386,6 +1433,12 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
             let proxy = event_loop.create_proxy();
             move || {
                 let _ = proxy.send_event(AppEvent::PluginJobDone);
+            }
+        }),
+        notes: notes::NotesPanel::new({
+            let proxy = event_loop.create_proxy();
+            move || {
+                let _ = proxy.send_event(AppEvent::NotesDone);
             }
         }),
         library,

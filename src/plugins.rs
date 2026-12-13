@@ -48,6 +48,8 @@ pub fn plugins_dir() -> PathBuf {
 pub enum Kind {
     Theme,
     Search,
+    /// The list of note apps the Export button can send to (see `docs/note-export.md`).
+    Notes,
 }
 
 /// A search engine, in the same shape as `settings/search.json`.
@@ -76,6 +78,9 @@ pub struct Pack {
     pub theme: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search: Option<SearchPack>,
+    /// For `notes` packs: the note apps to export to, see [`crate::notes::NotesPack`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<serde_json::Value>,
 }
 
 impl Pack {
@@ -100,6 +105,19 @@ impl Pack {
             return Err("name and version must not be empty".to_owned());
         }
         match self.kind {
+            _ if self.kind != Kind::Notes && self.notes.is_some() => {
+                return Err("only a notes pack can have a \"notes\" part".to_owned());
+            }
+            Kind::Notes => {
+                if self.theme.is_some() || self.search.is_some() {
+                    return Err("a notes pack must only have a \"notes\" part".to_owned());
+                }
+                let notes = self
+                    .notes
+                    .as_ref()
+                    .ok_or("a notes pack needs a \"notes\" part")?;
+                crate::notes::NotesPack::from_value(notes).map_err(|e| format!("notes: {e}"))?;
+            }
             Kind::Theme => {
                 if self.search.is_some() {
                     return Err("a theme pack must not have a \"search\" part".to_owned());
@@ -130,19 +148,21 @@ impl Pack {
     }
 
     /// The file this pack is written to, and the text to write there, when it is used.
+    /// A notes pack is read straight from the plugins folder, so it has none.
     fn active_file(
         &self,
         theme_path: &Path,
         search_path: &Path,
-    ) -> Result<(PathBuf, String), String> {
-        Ok(match self.kind {
+    ) -> Result<Option<(PathBuf, String)>, String> {
+        Ok(Some(match self.kind {
+            Kind::Notes => return Ok(None),
             Kind::Theme => (theme_path.to_owned(), self.theme_text()?),
             Kind::Search => {
                 let search = self.search.as_ref().ok_or("missing search part")?;
                 let text = serde_json::to_string_pretty(search).map_err(|e| e.to_string())?;
                 (search_path.to_owned(), text + "\n")
             }
-        })
+        }))
     }
 }
 
@@ -166,6 +186,8 @@ pub struct Active {
     pub theme: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
 }
 
 impl Active {
@@ -187,13 +209,16 @@ impl Active {
     }
 
     pub fn is_active(&self, id: &str) -> bool {
-        self.theme.as_deref() == Some(id) || self.search.as_deref() == Some(id)
+        self.theme.as_deref() == Some(id)
+            || self.search.as_deref() == Some(id)
+            || self.notes.as_deref() == Some(id)
     }
 
     fn slot(&mut self, kind: Kind) -> &mut Option<String> {
         match kind {
             Kind::Theme => &mut self.theme,
             Kind::Search => &mut self.search,
+            Kind::Notes => &mut self.notes,
         }
     }
 }
@@ -248,14 +273,20 @@ pub fn use_pack(
     theme_path: &Path,
     search_path: &Path,
 ) -> Result<PathBuf, String> {
-    let pack = load(&installed_path(id, dir)?)?;
-    let (target, text) = pack.active_file(theme_path, search_path)?;
-    let backup = target.with_extension("backup.json");
-    if target.exists() && !backup.exists() {
-        std::fs::copy(&target, &backup)
-            .map_err(|e| format!("cannot back up {}: {e}", target.display()))?;
-    }
-    write_file(&target, text.as_bytes())?;
+    let path = installed_path(id, dir)?;
+    let pack = load(&path)?;
+    let target = match pack.active_file(theme_path, search_path)? {
+        Some((target, text)) => {
+            let backup = target.with_extension("backup.json");
+            if target.exists() && !backup.exists() {
+                std::fs::copy(&target, &backup)
+                    .map_err(|e| format!("cannot back up {}: {e}", target.display()))?;
+            }
+            write_file(&target, text.as_bytes())?;
+            target
+        }
+        None => path,
+    };
     let mut active = Active::load(dir);
     *active.slot(pack.kind) = Some(pack.id);
     active.save(dir)?;
@@ -268,7 +299,7 @@ pub fn remove(id: &str, dir: &Path) -> Result<(), String> {
     std::fs::remove_file(&path).map_err(|e| format!("cannot remove {}: {e}", path.display()))?;
     let mut active = Active::load(dir);
     if active.is_active(id) {
-        for kind in [Kind::Theme, Kind::Search] {
+        for kind in [Kind::Theme, Kind::Search, Kind::Notes] {
             if active.slot(kind).as_deref() == Some(id) {
                 *active.slot(kind) = None;
             }
@@ -368,14 +399,14 @@ fn download(mut url: Url) -> Result<Vec<u8>, String> {
 }
 
 const USAGE: &str = "\
-Plugin packs (themes and search engines). See docs/plugins.md.
+Plugin packs (themes, search engines and note export). See docs/plugins.md.
 
   plugin list                      show installed packs
   plugin search [words]            show the packs in the catalog
   plugin install <id>              install a pack from the catalog
   plugin install <file or https>   check a .plugin.json and install it
   plugin update                    install newer versions from the catalog
-  plugin use <id>                  make a pack active (theme or search engine)
+  plugin use <id>                  make a pack active (theme, search engine or notes)
   plugin remove <id>               delete an installed pack
 
 The catalog is set in settings/plugins.json (now: {catalog}).";
@@ -437,10 +468,14 @@ pub fn run_command() -> Option<ExitCode> {
             &crate::search::settings_path(),
         )
         .map(|path| {
-            println!("Turned on {id} by writing {}.", path.display());
-            println!(
-                "Themes change in a running browser right away; search engines at the next start."
-            );
+            if path.to_string_lossy().ends_with(EXTENSION) {
+                println!("Turned on {id}. Its button shows the next time the browser starts.");
+            } else {
+                println!("Turned on {id} by writing {}.", path.display());
+                println!(
+                    "Themes change in a running browser right away; search engines at the next start."
+                );
+            }
         }),
         ("remove", Some(id)) => remove(id, &dir).map(|()| println!("Removed {id}.")),
         _ => {
@@ -537,6 +572,7 @@ pub fn kind_name(kind: Kind) -> &'static str {
     match kind {
         Kind::Theme => "theme",
         Kind::Search => "search",
+        Kind::Notes => "notes",
     }
 }
 

@@ -1209,6 +1209,7 @@ dependencies = [
  "hyper-rustls",
  "hyper-util",
  "libc",
+ "png",
  "pollster",
  "rustls",
  "serde",
