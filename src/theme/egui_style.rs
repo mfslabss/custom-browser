@@ -175,7 +175,7 @@ fn faded(c: Color, amount: f32) -> Color {
 
 /// The colour behind a toolbar button, tab or the address bar while a picture shows: the
 /// widget colour, made see-through by `backdrop.element_opacity`.
-fn element_backdrop(t: &Tokens) -> Color32 {
+pub fn element_backdrop(t: &Tokens) -> Color32 {
     faded(t.color.widget_background, t.backdrop.element_opacity).into()
 }
 

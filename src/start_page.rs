@@ -22,7 +22,7 @@ pub fn shows_for(url: Option<&url::Url>) -> bool {
 
 /// Draw the page into `rect` (the area where web pages go).
 /// `on_picture` is true when a background picture shows behind the page; the content then
-/// sits on a see-through card so it stays readable.
+/// has no card behind it.
 pub fn show(
     ui: &mut Ui,
     t: &Tokens,
@@ -47,15 +47,9 @@ pub fn show(
         contents(&mut ui, t, library, actions);
         return;
     }
-    // Over a picture, everything sits on one see-through card, so the text stays readable.
+    // Over a picture there is no card at all: the page is fully transparent and the
+    // bookmark tiles carry their own translucent backdrops (see `egui_style::over_backdrop`).
     egui::Frame::new()
-        .fill(Color32::from(t.color.panel_background).gamma_multiply(0.78))
-        .stroke(Stroke::new(
-            t.size.border_width,
-            Color32::from(t.color.toolbar_border).gamma_multiply(0.6),
-        ))
-        .corner_radius(egui_style::radius(t.rounding.window * 1.5))
-        .shadow(egui_style::shadow(t, 6.0, 2.0))
         .inner_margin(egui::Margin::same(28))
         .show(&mut ui, |ui| {
             ui.set_width(ui.available_width());
@@ -64,6 +58,12 @@ pub fn show(
 }
 
 fn contents(ui: &mut Ui, t: &Tokens, library: &Library, actions: &mut Vec<Action>) {
+    // With no card behind it, the quiet text colour is too faint on a picture.
+    let weak = if t.over_picture {
+        t.color.text
+    } else {
+        t.color.text_weak
+    };
     ui.vertical_centered(|ui| {
         ui.label(
             RichText::new("New tab")
@@ -73,8 +73,7 @@ fn contents(ui: &mut Ui, t: &Tokens, library: &Library, actions: &mut Vec<Action
         );
         ui.add_space(t.spacing.item_y);
         ui.label(
-            RichText::new("Type in the address bar above to search or go to a site.")
-                .color(t.color.text_weak),
+            RichText::new("Type in the address bar above to search or go to a site.").color(weak),
         );
     });
     ui.add_space(t.spacing.window_padding * 2.5);
@@ -103,7 +102,7 @@ fn contents(ui: &mut Ui, t: &Tokens, library: &Library, actions: &mut Vec<Action
                     "Your bookmarks and recent pages will show here. \
                      Click the star in the address bar to bookmark a page.",
                 )
-                .color(t.color.text_weak),
+                .color(weak),
             );
         });
         return;
@@ -142,11 +141,12 @@ fn tile_grid(ui: &mut Ui, t: &Tokens, tiles: &[(&str, &str)], actions: &mut Vec<
             // A soft shadow that grows a little under the pointer.
             let shadow = egui_style::shadow(t, 1.0 + 2.0 * hover, 0.3 + 0.4 * hover);
             painter.add(shadow.as_shape(rect, radius));
-            let fill = egui_style::lerp_color(
-                t.color.toolbar_background.into(),
-                t.color.widget_background_hover.into(),
-                hover,
-            );
+            let rest = if t.over_picture {
+                egui_style::element_backdrop(t)
+            } else {
+                t.color.toolbar_background.into()
+            };
+            let fill = egui_style::lerp_color(rest, t.color.widget_background_hover.into(), hover);
             painter.rect(
                 rect,
                 radius,
