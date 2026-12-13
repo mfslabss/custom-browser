@@ -310,6 +310,27 @@ pub struct Found {
     pub note: String,
 }
 
+/// `cargo run -- backdrop check`: print where the background picture is looked for, so a
+/// failure can be pasted into a message.
+pub fn check_command() -> std::process::ExitCode {
+    let mut log = Vec::new();
+    let result = wallpaper_engine::find_logged(&mut log);
+    println!("Wallpaper Engine lookup:");
+    for line in &log {
+        println!("  {line}");
+    }
+    match result {
+        Ok(found) => {
+            println!("Found: {} ({})", found.image.display(), found.note);
+            std::process::ExitCode::SUCCESS
+        }
+        Err(why) => {
+            println!("Not found: {why}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
 /// Find the picture to show for `settings`. `Ok(None)` means no picture (colours only).
 pub fn find(settings: &Settings) -> Result<Option<Found>, String> {
     match settings.source {
@@ -399,80 +420,143 @@ fn field<'a>(value: &'a serde_json::Value, name: &str) -> Option<&'a str> {
 }
 
 /// Wallpaper Engine (a Steam app). Its `config.json` remembers the wallpaper picked for
-/// each monitor as the path of that wallpaper's `project.json`; the project says what
-/// kind of wallpaper it is and names its files.
+/// each monitor under `<user>.general.wallpaperconfig.selectedwallpapers.<monitor>.file`.
+///
+/// `file` is the wallpaper's *main file*, not its `project.json`: for example
+/// `C:/Program Files/Steam/steamapps/workshop/content/431960/1552273169/scene.pkg`, or a
+/// `.mp4` for a video wallpaper. The `project.json` (title, type, preview picture) sits in
+/// the same folder. Paths use forward slashes and can be relative to Wallpaper Engine's
+/// own folder for wallpapers that come with it.
 pub mod wallpaper_engine {
     use super::*;
 
+    /// Wallpaper Engine's id on Steam; its `appmanifest_<id>.acf` names its folder.
+    const APP_ID: &str = "431960";
+
     pub fn find() -> Result<Found, String> {
-        let libraries = steam_libraries();
-        let config = libraries
-            .iter()
-            .map(|lib| lib.join("steamapps/common/wallpaper_engine/config.json"))
-            .find(|p| p.is_file())
-            .ok_or(
-                "Wallpaper Engine was not found. It is looked for in your Steam folders; \
-                 is it installed through Steam?",
-            )?;
-        let config = read_json(&config)?;
-        let project = selected_project(&config)
-            .ok_or("Wallpaper Engine has no wallpaper picked yet. Pick one in Wallpaper Engine.")?;
-        let project = locate(&project, &libraries).ok_or_else(|| {
-            format!("the wallpaper picked in Wallpaper Engine ({project}) was not found")
-        })?;
-        from_project(&project)
+        find_logged(&mut Vec::new())
     }
 
-    /// The `project.json` of the wallpaper on the first monitor. In `config.json` it sits
-    /// under `<your name>.wallpaperconfig.selectedwallpapers.<monitor>.file`; the layout
-    /// has changed between versions, so this looks for any `file` under
-    /// `selectedwallpapers` first, then any `file` that ends in `project.json`.
-    pub fn selected_project(config: &serde_json::Value) -> Option<String> {
-        fn files(value: &serde_json::Value, out: &mut Vec<String>) {
-            match value {
-                serde_json::Value::Object(map) => {
-                    for (key, value) in map {
-                        match value.as_str() {
-                            Some(s) if key == "file" && s.ends_with("project.json") => {
-                                out.push(s.to_owned())
-                            }
-                            _ => files(value, out),
-                        }
-                    }
-                }
-                serde_json::Value::Array(items) => items.iter().for_each(|v| files(v, out)),
-                _ => {}
+    /// Like [`find`], and writes each step to `log` so `cargo run -- backdrop check` can
+    /// show where it looked.
+    pub fn find_logged(log: &mut Vec<String>) -> Result<Found, String> {
+        let roots = steam_roots();
+        log.push(format!(
+            "Steam folders checked: {}",
+            if roots.is_empty() {
+                "none found".to_owned()
+            } else {
+                roots
+                    .iter()
+                    .map(|r| r.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             }
+        ));
+        let libraries = libraries(&roots);
+        let engine = engine_folder(&libraries).ok_or_else(|| {
+            let looked = if libraries.is_empty() {
+                "no Steam folder was found".to_owned()
+            } else {
+                format!(
+                    "looked in {}",
+                    libraries
+                        .iter()
+                        .map(|l| l.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
+            format!(
+                "Wallpaper Engine was not found ({looked}). It must be installed through Steam; \
+                 if your Steam games are somewhere unusual, put the folder in the \
+                 CUSTOM_BROWSER_STEAM environment variable."
+            )
+        })?;
+        log.push(format!("Wallpaper Engine folder: {}", engine.display()));
+        let config_path = engine.join("config.json");
+        if !config_path.is_file() {
+            return Err(format!(
+                "{} does not exist. Open Wallpaper Engine and pick a wallpaper once, then try again.",
+                config_path.display()
+            ));
         }
-        fn selected(value: &serde_json::Value) -> Option<&serde_json::Value> {
-            let map = value.as_object()?;
-            map.get("selectedwallpapers")
-                .or_else(|| map.values().find_map(selected))
-        }
-        let mut out = Vec::new();
-        if let Some(section) = selected(config) {
-            files(section, &mut out);
-        }
-        if out.is_empty() {
-            files(config, &mut out);
-        }
-        out.into_iter().next()
+        let config = read_json(&config_path)?;
+        let file = selected_file(&config).ok_or(
+            "Wallpaper Engine's config.json has no wallpaper picked. Pick one in Wallpaper \
+             Engine (and close it once if it still says this), then try again.",
+        )?;
+        log.push(format!("Selected wallpaper file: {file}"));
+        let file = locate(&file, &engine, &libraries).ok_or_else(|| {
+            format!("the wallpaper picked in Wallpaper Engine ({file}) was not found on disk")
+        })?;
+        log.push(format!("Found it at: {}", file.display()));
+        from_file(&file)
     }
 
-    /// The real path of a `project.json` named in the config. It is usually right as it
-    /// is; if Steam moved, or the path is a Windows path seen from Linux, it is looked up
-    /// again from its `steamapps/...` part in each Steam library.
-    fn locate(path: &str, libraries: &[PathBuf]) -> Option<PathBuf> {
-        let direct = PathBuf::from(path);
+    /// The main file of the wallpaper on the monitor Wallpaper Engine last used (else the
+    /// first monitor). If a playlist is playing and `file` is missing, the playlist's
+    /// first item is used.
+    pub fn selected_file(config: &serde_json::Value) -> Option<String> {
+        fn find_key<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+            let map = value.as_object()?;
+            map.get(key)
+                .or_else(|| map.values().find_map(|v| find_key(v, key)))
+        }
+        let selected = find_key(config, "selectedwallpapers")?.as_object()?;
+        let last = find_key(config, "lastselectedmonitor").and_then(|v| v.as_str());
+        let entry_file = |entry: &serde_json::Value| {
+            field(entry, "file").map(str::to_owned).or_else(|| {
+                entry
+                    .pointer("/playlist/items/0")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned)
+            })
+        };
+        last.and_then(|m| selected.get(m))
+            .and_then(entry_file)
+            .or_else(|| selected.values().find_map(entry_file))
+    }
+
+    /// The real path of the wallpaper file named in the config. Tried as it is, then
+    /// relative to Wallpaper Engine's folder, then (for a Steam folder that moved, or a
+    /// Windows path seen from Linux) by its `steamapps/...` part in each Steam library.
+    fn locate(path: &str, engine: &Path, libraries: &[PathBuf]) -> Option<PathBuf> {
+        let normal = path.replace('\\', "/");
+        let direct = PathBuf::from(&normal);
         if direct.is_file() {
             return Some(direct);
         }
-        let normal = path.replace('\\', "/");
+        let relative = engine.join(normal.trim_start_matches("./"));
+        if relative.is_file() {
+            return Some(relative);
+        }
         let rest = &normal[normal.to_ascii_lowercase().find("steamapps/")?..];
         libraries
             .iter()
             .map(|lib| lib.join(rest))
             .find(|p| p.is_file())
+    }
+
+    /// The picture to show for a wallpaper, given its main file. Its `project.json` is in
+    /// the same folder.
+    pub fn from_file(file: &Path) -> Result<Found, String> {
+        let folder = file.parent().unwrap_or(Path::new("."));
+        let project = folder.join("project.json");
+        if !project.is_file() {
+            // A plain picture needs no project: show it.
+            if is_picture(file) {
+                return Ok(Found {
+                    note: format!("Showing {} from Wallpaper Engine.", file_name(file)),
+                    image: file.to_owned(),
+                });
+            }
+            return Err(format!(
+                "there is no project.json next to {}, so the wallpaper's preview picture can't be found",
+                file.display()
+            ));
+        }
+        from_project(&project)
     }
 
     /// The picture to show for a wallpaper project.
@@ -491,9 +575,15 @@ pub mod wallpaper_engine {
                 image: file,
             });
         }
+        // The preview is named in project.json; if not, it is one of the usual names.
         let preview = field(&info, "preview")
             .map(|f| folder.join(f))
-            .filter(|p| is_picture(p) && p.is_file())
+            .into_iter()
+            .chain(
+                ["preview.jpg", "preview.png", "preview.gif", "preview.webp"]
+                    .map(|n| folder.join(n)),
+            )
+            .find(|p| is_picture(p) && p.is_file())
             .ok_or_else(|| format!("\"{title}\" has no preview picture to show"))?;
         let why = match kind.as_str() {
             "video" => "a video wallpaper; videos don't play yet",
@@ -511,18 +601,34 @@ pub mod wallpaper_engine {
         })
     }
 
-    /// Steam's own folder, plus every extra library folder listed in its
-    /// `libraryfolders.vdf` (games can be installed on other drives).
-    fn steam_libraries() -> Vec<PathBuf> {
+    /// Where Steam might be: the Steam folder from the environment, the Windows registry,
+    /// and the usual places (on every drive on Windows). Only folders that exist are kept.
+    fn steam_roots() -> Vec<PathBuf> {
         let mut roots: Vec<PathBuf> = Vec::new();
+        if let Some(dir) = std::env::var_os("CUSTOM_BROWSER_STEAM") {
+            roots.push(PathBuf::from(dir));
+        }
         #[cfg(windows)]
         {
+            roots.extend(windows_registry_steam());
             for var in ["ProgramFiles(x86)", "ProgramFiles"] {
                 if let Some(dir) = std::env::var_os(var) {
                     roots.push(PathBuf::from(dir).join("Steam"));
                 }
             }
-            roots.push(PathBuf::from(r"C:\Program Files (x86)\Steam"));
+            for drive in b'A'..=b'Z' {
+                let d = drive as char;
+                for tail in [
+                    "Steam",
+                    "SteamLibrary",
+                    r"Program Files (x86)\Steam",
+                    r"Program Files\Steam",
+                    r"Games\Steam",
+                    r"Games\SteamLibrary",
+                ] {
+                    roots.push(PathBuf::from(format!(r"{d}:\{tail}")));
+                }
+            }
         }
         #[cfg(unix)]
         if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
@@ -530,15 +636,98 @@ pub mod wallpaper_engine {
             roots.push(home.join(".local/share/Steam"));
             roots.push(home.join(".var/app/com.valvesoftware.Steam/data/Steam"));
         }
+        let mut seen = Vec::new();
+        roots.retain(|r| {
+            let key = r.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+            r.is_dir() && !seen.contains(&key) && {
+                seen.push(key);
+                true
+            }
+        });
+        roots
+    }
+
+    /// Steam's own folder from the Windows registry (it is wherever Steam was installed,
+    /// often not `Program Files`). Uses the built-in `reg` tool, so no extra crate.
+    #[cfg(windows)]
+    fn windows_registry_steam() -> Vec<PathBuf> {
+        use std::os::windows::process::CommandExt;
+        let mut found = Vec::new();
+        for (key, value) in [
+            (r"HKCU\Software\Valve\Steam", "SteamPath"),
+            (r"HKLM\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
+            (r"HKLM\SOFTWARE\Valve\Steam", "InstallPath"),
+        ] {
+            // CREATE_NO_WINDOW: no console window flashes up.
+            let Ok(out) = std::process::Command::new("reg")
+                .args(["query", key, "/v", value])
+                .creation_flags(0x0800_0000)
+                .output()
+            else {
+                continue;
+            };
+            if let Some(path) = registry_value(&String::from_utf8_lossy(&out.stdout), value) {
+                found.push(PathBuf::from(path));
+            }
+        }
+        found
+    }
+
+    /// The data of `value` in the text `reg query` prints: `    SteamPath    REG_SZ    c:\steam`.
+    #[cfg(any(windows, test))]
+    pub fn registry_value(output: &str, value: &str) -> Option<String> {
+        output.lines().find_map(|line| {
+            let line = line.trim();
+            let rest = line.strip_prefix(value)?.trim_start();
+            let data = rest.strip_prefix("REG_SZ")?.trim();
+            (!data.is_empty()).then(|| data.to_owned())
+        })
+    }
+
+    /// Every Steam library: each Steam folder plus the extra ones listed in its
+    /// `libraryfolders.vdf` (games can be installed on other drives).
+    fn libraries(roots: &[PathBuf]) -> Vec<PathBuf> {
         let mut libraries = Vec::new();
-        for root in roots.into_iter().filter(|r| r.is_dir()) {
+        for root in roots {
+            libraries.push(root.clone());
             if let Ok(text) = std::fs::read_to_string(root.join("steamapps/libraryfolders.vdf")) {
                 libraries.extend(vdf_paths(&text).into_iter().map(PathBuf::from));
             }
-            libraries.push(root);
         }
-        libraries.dedup();
+        let mut seen = Vec::new();
+        libraries.retain(|l| {
+            let key = l.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+            !seen.contains(&key) && {
+                seen.push(key);
+                true
+            }
+        });
         libraries
+    }
+
+    /// Wallpaper Engine's folder: named by its Steam `appmanifest` (`installdir`), else the
+    /// usual `steamapps/common/wallpaper_engine`.
+    fn engine_folder(libraries: &[PathBuf]) -> Option<PathBuf> {
+        libraries.iter().find_map(|lib| {
+            let steamapps = lib.join("steamapps");
+            let manifest = steamapps.join(format!("appmanifest_{APP_ID}.acf"));
+            let named = std::fs::read_to_string(manifest)
+                .ok()
+                .and_then(|text| acf_value(&text, "installdir"))
+                .map(|dir| steamapps.join("common").join(dir));
+            named
+                .into_iter()
+                .chain(std::iter::once(steamapps.join("common/wallpaper_engine")))
+                .find(|p| p.join("config.json").is_file() || p.join("wallpaper64.exe").is_file())
+        })
+    }
+
+    /// A `"key"  "value"` line of a Steam `.acf` or `.vdf` file.
+    pub fn acf_value(text: &str, key: &str) -> Option<String> {
+        text.lines().find_map(|line| {
+            let mut parts = line.split('"').filter(|p| !p.trim().is_empty());
+            (parts.next()?.eq_ignore_ascii_case(key)).then(|| parts.next().map(str::to_owned))?
+        })
     }
 
     /// The `"path"` values in Steam's `libraryfolders.vdf`.
@@ -714,37 +903,73 @@ mod tests {
 
     #[test]
     fn wallpaper_engine_config_and_projects() {
+        // `file` is the wallpaper's main file (here a video), as on a real install.
         let config = serde_json::json!({
-            "mason": {
-                "general": { "file": "x/project.json" },
-                "wallpaperconfig": {
-                    "selectedwallpapers": {
-                        "Monitor0": { "file": "C:/Steam/steamapps/workshop/content/431960/1/project.json" }
+            "steamuser": {
+                "general": {
+                    "browser": { "lastselectedmonitor": "Monitor1" },
+                    "wallpaperconfig": {
+                        "layout": 0,
+                        "selectedwallpapers": {
+                            "Monitor0": { "file": "C:/Program Files/Steam/steamapps/workshop/content/431960/1/a.mp4" },
+                            "Monitor1": { "file": "D:/SteamLibrary/steamapps/workshop/content/431960/2/scene.pkg" }
+                        }
                     }
                 }
             }
         });
         assert_eq!(
-            wallpaper_engine::selected_project(&config).unwrap(),
-            "C:/Steam/steamapps/workshop/content/431960/1/project.json"
+            wallpaper_engine::selected_file(&config).unwrap(),
+            "D:/SteamLibrary/steamapps/workshop/content/431960/2/scene.pkg"
         );
-        assert!(wallpaper_engine::selected_project(&serde_json::json!({})).is_none());
+        // Without a last-used monitor, and with a playlist and no `file`.
+        let playlist = serde_json::json!({ "u": { "general": { "wallpaperconfig": { "selectedwallpapers": {
+            "M": { "playlist": { "items": ["C:/x/y/project.json"] } } } } } } });
+        assert_eq!(
+            wallpaper_engine::selected_file(&playlist).unwrap(),
+            "C:/x/y/project.json"
+        );
+        assert!(wallpaper_engine::selected_file(&serde_json::json!({})).is_none());
 
         let dir = temp_dir("we");
-        write_png(&dir.join("preview.gif.png"), 4, 4);
+        write_png(&dir.join("preview.gif"), 4, 4);
         std::fs::write(
             dir.join("project.json"),
-            "\u{feff}{\"title\":\"Rain\",\"type\":\"Video\",\"file\":\"rain.mp4\",\"preview\":\"preview.gif.png\"}",
+            "\u{feff}{\"title\":\"Rain\",\"type\":\"Video\",\"file\":\"rain.mp4\",\"preview\":\"preview.gif\"}",
         )
         .unwrap();
-        let found = wallpaper_engine::from_project(&dir.join("project.json")).unwrap();
-        assert_eq!(found.image, dir.join("preview.gif.png"));
+        // Starting from the main file, the project.json beside it is found.
+        let found = wallpaper_engine::from_file(&dir.join("rain.mp4")).unwrap();
+        assert_eq!(found.image, dir.join("preview.gif"));
         assert!(found.note.contains("video"), "{}", found.note);
+        // No "preview" in project.json: the usual name is tried.
+        std::fs::write(
+            dir.join("project.json"),
+            r#"{"title":"Rain","type":"scene","file":"scene.pkg"}"#,
+        )
+        .unwrap();
+        let found = wallpaper_engine::from_file(&dir.join("scene.pkg")).unwrap();
+        assert_eq!(found.image, dir.join("preview.gif"));
+        // No project.json and not a picture: a clear message.
+        let empty = temp_dir("we-empty");
+        let err = wallpaper_engine::from_file(&empty.join("x.mp4")).unwrap_err();
+        assert!(err.contains("no project.json"), "{err}");
 
         let vdf =
             "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"D:\\\\SteamLibrary\"\n\t}\n}";
         assert_eq!(wallpaper_engine::vdf_paths(vdf), vec!["D:\\SteamLibrary"]);
+        assert_eq!(
+            wallpaper_engine::acf_value("\t\"installdir\"\t\t\"wallpaper_engine\"", "installdir")
+                .unwrap(),
+            "wallpaper_engine"
+        );
+        let reg = "\r\nHKEY_CURRENT_USER\\Software\\Valve\\Steam\r\n    SteamPath    REG_SZ    d:/my games/steam\r\n";
+        assert_eq!(
+            wallpaper_engine::registry_value(reg, "SteamPath").unwrap(),
+            "d:/my games/steam"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&empty).unwrap();
     }
 
     #[test]
