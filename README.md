@@ -24,7 +24,10 @@ normal). Later runs start in seconds. To open a page straight away:
 - **Tabs**: `+` or Ctrl+T opens a tab, click a tab to switch, `×`, a middle click or Ctrl+W
   closes it. Ctrl+Tab and Ctrl+Shift+Tab move between tabs. Links that open in a new
   window open in a new tab.
-- **Pages**: click, scroll and type in pages as usual.
+- **Pages**: click, scroll and type in pages as usual. Ctrl with `+` and `-` (Cmd on a
+  Mac) makes the page bigger or smaller, and Ctrl+0 puts it back to normal size.
+- **What works yet**: see [docs/readiness.md](docs/readiness.md) for which everyday
+  sites and features work, and what's planned next.
 - **Plugins**: click **Plugins** (or press Ctrl+Shift+P) to install and switch themes and
   search engines from the catalog. See [docs/plugins.md](docs/plugins.md).
 - **Bookmarks**: click the star at the end of the address bar (or press Ctrl+D) to save
@@ -32,6 +35,11 @@ normal). Later runs start in seconds. To open a page straight away:
   them: click one to open it, middle-click or Ctrl+click for a new tab, `×` to delete it.
 - **History**: every web page you open is remembered. **History** in the toolbar (Ctrl+H,
   Cmd+Y on a Mac) lists them, most recent first, with a **Clear history…** button.
+- **Passwords**: click **Passwords** (or press Ctrl+Shift+K) to keep your logins in an
+  encrypted vault on this computer, locked with a master password. Copy a password, or
+  click **Fill** to type it into the page's login form. See
+  [docs/password-manager.md](docs/password-manager.md), including what it does and doesn't
+  protect you from.
 
 - **Downloads**: click a link to any kind of file (ZIP, EXE, ISO, PDF, Word, HEIC, MKV...)
   and it is saved to your Downloads folder. **Downloads** in the toolbar (Ctrl+J,
@@ -77,6 +85,9 @@ anywhere, and git ignores them. History keeps the latest 5000 pages. To keep the
 else, set the `CUSTOM_BROWSER_DATA` environment variable to a folder. If a file gets
 damaged, the browser moves it aside to `*.json.broken` and starts a new one, so nothing is
 lost silently.
+
+Websites' cookies and saved data (what keeps you signed in) are in `data/servo`. They are
+written when you close the browser window, so sign-ins survive a restart.
 
 ## Drawing speed
 
