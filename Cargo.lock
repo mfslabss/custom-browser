@@ -1297,6 +1297,7 @@ dependencies = [
  "image",
  "libc",
  "percent-encoding",
+ "png",
  "pollster",
  "rustls",
  "serde",

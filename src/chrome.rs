@@ -42,6 +42,10 @@ pub enum Action {
     TogglePlugins,
     /// Open or close the Passwords panel.
     TogglePasswords,
+    /// Open or close the Notes (export) panel.
+    ToggleNotes,
+    /// Read the page again for the Notes panel (for example after selecting text).
+    CaptureNote,
     /// Open or close the Downloads panel.
     ToggleDownloads,
     /// Open or close the Usage window.
@@ -76,6 +80,9 @@ pub struct ChromeState {
     pub plugins_open: bool,
     /// The Passwords panel is open (its toolbar button shows as pressed).
     pub passwords_open: bool,
+    /// The Export button: hidden (`None`) unless a notes pack is on, else whether its
+    /// panel is open.
+    pub notes_open: Option<bool>,
     /// The Downloads panel is open, and how many downloads are running and how far along.
     pub downloads_open: bool,
     pub downloads_progress: Option<(usize, Option<u8>)>,
@@ -380,6 +387,7 @@ pub fn toolbar(
             t,
             state.passwords_open,
         ));
+        actions.extend(crate::notes::toolbar_button(ui, t, state.notes_open));
         actions.extend(crate::downloads::panel::toolbar_button(
             ui,
             t,

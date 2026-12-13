@@ -28,6 +28,7 @@ mod history;
 mod input;
 mod library;
 mod limits;
+mod notes;
 mod page_context;
 mod passwords;
 mod plugin_panel;
@@ -81,6 +82,8 @@ enum AppEvent {
     PluginJobDone,
     /// The Passwords panel has news (a vault was unlocked, a page answered).
     PasswordsWake,
+    /// The page was read, or a note was sent, for the Notes panel.
+    NotesDone,
     /// A download has news (it started, finished, or a page load was checked).
     Downloads,
 }
@@ -128,6 +131,7 @@ struct SidePanels<'a> {
     plugins: &'a mut plugin_panel::PluginPanel,
     limits: &'a mut limits::panel::LimitsPanel,
     passwords: &'a mut passwords::panel::PasswordPanel,
+    notes: &'a mut notes::NotesPanel,
     downloads: &'a mut downloads::Downloads,
     usage: &'a mut usage_window::UsageWindow,
 }
@@ -238,6 +242,7 @@ impl Gfx {
             plugins: plugin_panel,
             limits: limits_panel,
             passwords: password_panel,
+            notes: notes_panel,
             downloads,
             usage: usage_window,
         } = panels;
@@ -291,6 +296,7 @@ impl Gfx {
         chrome_state.editor_toggle = None;
         chrome_state.plugins_open = plugin_panel.open;
         chrome_state.passwords_open = password_panel.open;
+        chrome_state.notes_open = notes_panel.enabled().then_some(notes_panel.open);
         chrome_state.downloads_open = downloads.panel.open;
         chrome_state.downloads_progress = downloads.progress();
         let mut output = ctx.run_ui(raw_input, |ui| {
@@ -330,6 +336,7 @@ impl Gfx {
             let tokens = &theme.tokens;
             plugin_panel.show(ui, tokens);
             password_panel.show(ui, tokens, browser.map(Browser::active));
+            actions.extend(notes_panel.show(ui, tokens));
             downloads::panel::show(downloads, ui, tokens);
             let mut chrome_area = egui::Rect::NOTHING;
             if let Some(browser) = browser {
@@ -669,6 +676,8 @@ struct App {
     plugin_panel: plugin_panel::PluginPanel,
     /// Saved logins (see [`passwords`]).
     passwords: passwords::panel::PasswordPanel,
+    /// Export to note apps (see [`notes`]).
+    notes: notes::NotesPanel,
     /// Bookmarks and history.
     library: Library,
     /// Downloaded files and the Downloads panel.
@@ -790,6 +799,18 @@ impl App {
         None
     }
 
+    /// A copy of the page as it is drawn now, for a screenshot in an exported note.
+    fn page_screenshot(&self) -> Option<notes::Screenshot> {
+        let gfx = self.gfx.as_ref()?;
+        let size = gfx.page.as_ref()?.size;
+        let len = size.width as usize * size.height as usize * 4;
+        Some(notes::Screenshot {
+            width: size.width,
+            height: size.height,
+            rgba: gfx.page_pixels.get(..len)?.to_vec(),
+        })
+    }
+
     /// Carry out something the person asked for in the chrome or with a shortcut.
     fn apply(&mut self, action: Action) {
         if action == Action::TogglePasswords {
@@ -808,6 +829,19 @@ impl App {
         }
         if action == Action::TogglePlugins {
             self.plugin_panel.toggle();
+            if let Some(gfx) = &self.gfx {
+                gfx.window.request_redraw();
+            }
+            return;
+        }
+        if matches!(action, Action::ToggleNotes | Action::CaptureNote) {
+            let read = match action {
+                Action::ToggleNotes => self.notes.toggle(),
+                _ => self.notes.open,
+            };
+            if read && let Some(browser) = &self.browser {
+                self.notes.capture(browser.active(), self.page_screenshot());
+            }
             if let Some(gfx) = &self.gfx {
                 gfx.window.request_redraw();
             }
@@ -904,6 +938,8 @@ impl App {
             | Action::ToggleUsage
             | Action::TogglePlugins
             | Action::TogglePasswords
+            | Action::ToggleNotes
+            | Action::CaptureNote
             | Action::ToggleDownloads
             | Action::ToggleBookmark
             | Action::ShowLibrary(_)
@@ -1101,6 +1137,7 @@ fn shortcut(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
             "e" if mods.shift_key() => Some(Action::ToggleEditor),
             "p" if mods.shift_key() => Some(Action::TogglePlugins),
             "k" if mods.shift_key() => Some(Action::TogglePasswords),
+            "s" if mods.shift_key() => Some(Action::ToggleNotes),
             // Ctrl+J, or Cmd+Shift+J on a Mac (Cmd+J is taken there), as in Chrome.
             "j" if mac == mods.shift_key() => Some(Action::ToggleDownloads),
             "d" if !mods.shift_key() => Some(Action::ToggleBookmark),
@@ -1241,6 +1278,13 @@ impl ApplicationHandler<AppEvent> for App {
                     gfx.window.request_redraw();
                 }
             }
+            AppEvent::NotesDone => {
+                if self.notes.poll()
+                    && let Some(gfx) = &self.gfx
+                {
+                    gfx.window.request_redraw();
+                }
+            }
             AppEvent::Downloads => {
                 if self.downloads.poll()
                     && let Some(gfx) = &self.gfx
@@ -1249,6 +1293,8 @@ impl ApplicationHandler<AppEvent> for App {
                 }
             }
             AppEvent::PluginJobDone => {
+                // A notes pack may have been turned on or removed.
+                self.notes.reload_pack();
                 if self.plugin_panel.poll() {
                     let (search, error) = search::load(&search::settings_path());
                     if let Some(err) = error {
@@ -1416,6 +1462,7 @@ impl ApplicationHandler<AppEvent> for App {
                         plugins: &mut self.plugin_panel,
                         limits: &mut self.limits_panel,
                         passwords: &mut self.passwords,
+                        notes: &mut self.notes,
                         downloads: &mut self.downloads,
                         usage: &mut self.usage_window,
                     },
@@ -1530,6 +1577,12 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
             let proxy = event_loop.create_proxy();
             move || {
                 let _ = proxy.send_event(AppEvent::PasswordsWake);
+            }
+        }),
+        notes: notes::NotesPanel::new({
+            let proxy = event_loop.create_proxy();
+            move || {
+                let _ = proxy.send_event(AppEvent::NotesDone);
             }
         }),
         library,
