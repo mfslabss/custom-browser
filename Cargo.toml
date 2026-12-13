@@ -36,6 +36,14 @@ sha2 = "0.10.9"
 # Servo's GL stack: our own page rendering context (src/page_context.rs) and the resource
 # limiter's pass-through context (src/limits/). Servo already depends on these exact
 # versions, so they add no new crates.
+# Downloads (src/downloads/): decoding data: addresses, unpacking text from Office/ZIP
+# files for previews, decoding pictures for previews, and files handed over by pages.
+# Servo already depends on all of these (same versions), so they add no new crates.
+data-url = "0.3.2"
+flate2 = "1.1.11"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff"] }
+base64 = "0.22.1"
+percent-encoding = "2.3.2"
 surfman = { version = "0.14.0", default-features = false }
 gleam = "0.15.1"
 glow = "0.17.0"

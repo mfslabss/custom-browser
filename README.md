@@ -36,6 +36,42 @@ normal). Later runs start in seconds. To open a page straight away:
 - **History**: every web page you open is remembered. **History** in the toolbar (Ctrl+H,
   Cmd+Y on a Mac) lists them, most recent first, with a **Clear history…** button.
 
+- **Downloads**: click a link to any kind of file (ZIP, EXE, ISO, PDF, Word, HEIC, MKV...)
+  and it is saved to your Downloads folder. **Downloads** in the toolbar (Ctrl+J,
+  Cmd+Shift+J on a Mac) shows them with progress, Pause, Resume, Cancel, Open, Show in
+  folder and a preview. See [Downloads](#downloads) below.
+
+## Downloads
+
+Files go to your system's Downloads folder (`C:\Users\<you>\Downloads` on Windows). To
+use another folder, click **Change** in the Downloads panel, or edit
+`settings/downloads.json` (`"folder": ""` means the Downloads folder).
+
+- **Any file type downloads.** Servo itself can't save files (it shows "Unknown content
+  type"), so the browser does it: addresses that look like files are checked with the
+  server before the tab opens them, a tab that ends up on Servo's "Unknown content type"
+  page goes back and saves the file instead, and links with the `download` attribute
+  (including files a page makes itself, like a CSV export) are saved too. Pages, plain
+  text, JSON and pictures Servo can draw still open in the tab, as in other browsers.
+- **Big files** are written to disk as they arrive (`name.part` until done), never held in
+  memory. **Pause** and **Resume** continue where they stopped, even after closing the
+  browser, when the server supports it; otherwise Pause is greyed out.
+- **Names** come from the server (`Content-Disposition`, including non-English names), the
+  link, or the address. An existing file is never overwritten: you get `name (1).zip`.
+- **Safety**: nothing is ever opened or run automatically. Programs, scripts, installers,
+  disk images and Office files with macros are marked with a warning and need a second
+  click (**Open anyway**). Finished files get the "downloaded from the internet" mark, so
+  Windows SmartScreen and macOS Gatekeeper still check them. **SHA-256 fingerprint** in the
+  preview lets you compare a file with the checksum a site publishes.
+- **Preview** (click **Preview** on a finished download): pictures (PNG, JPEG, GIF, WebP,
+  BMP, ICO, TIFF), text and code (TXT, Markdown, CSV, JSON tidied, XML, SVG source, logs,
+  scripts), ZIP-based files list their contents (ZIP, APK, JAR, EPUB...) and Word,
+  PowerPoint, Excel, OpenDocument and EPUB files also show their text. PDFs show their
+  page count and title, MP4/MOV/M4A their length and picture size, HEIC/AVIF their picture
+  size, WAV/FLAC their length. Everything else gets a card with its type, size and origin.
+
+The list of downloads is kept in `data/downloads.json`.
+
 ## Where your bookmarks and history are kept
 
 In two small files in the `data` folder, next to where you start the browser:

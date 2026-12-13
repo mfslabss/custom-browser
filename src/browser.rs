@@ -23,14 +23,16 @@ use std::time::Instant;
 
 use euclid::Scale;
 use servo::{
-    CreateNewWebViewRequest, EventLoopWaker, InputEvent, LoadStatus, MediaSessionEvent,
-    MediaSessionPlaybackState, RenderingContext, Servo, ServoBuilder, WebView, WebViewBuilder,
+    ConsoleLogLevel, CookieSource, CreateNewWebViewRequest, EventLoopWaker, InputEvent, JSValue,
+    LoadStatus, MediaSessionEvent, MediaSessionPlaybackState, RenderingContext, Servo,
+    ServoBuilder, UserContentManager, UserScript, WebResourceLoad, WebView, WebViewBuilder,
     WebViewDelegate, WebViewId,
 };
 use url::Url;
 use winit::dpi::PhysicalSize;
 use winit::window::Window;
 
+use crate::downloads;
 use crate::frame_stats::PageFrameTimes;
 use crate::limits::{self, Limits, pacer::PacedContext, pacer::Pacer};
 use crate::page_context::{PageRenderingContext, Renderer};
@@ -68,6 +70,15 @@ struct Delegate {
     playing: RefCell<HashSet<WebViewId>>,
     /// Pages that finished loading or changed their title, for history.
     page_events: RefCell<Vec<PageEvent>>,
+    /// Scripts added to every page (the download-link catcher).
+    user_content: Rc<UserContentManager>,
+    /// Downloads asked for by the tabs, for [`crate::downloads`].
+    downloads: RefCell<Vec<downloads::Request>>,
+    page_messages: RefCell<downloads::PageMessages>,
+    /// Tabs showing Servo's page for a file it couldn't show: (tab, address).
+    unknown_content: Rc<RefCell<Vec<(WebViewId, Url)>>>,
+    /// Wakes the event loop so held page loads are answered promptly.
+    wake: Arc<dyn Fn() + Send + Sync>,
 }
 
 /// Something history needs to know about a page.
@@ -89,6 +100,9 @@ impl WebViewDelegate for Delegate {
         if status == LoadStatus::Complete
             && let Some(url) = webview.url()
         {
+            if webview.page_title().is_none() {
+                self.check_unknown_content(&webview, url.clone());
+            }
             let title = webview.page_title().unwrap_or_default();
             self.page_events
                 .borrow_mut()
@@ -146,9 +160,40 @@ impl WebViewDelegate for Delegate {
         }
     }
 
+    fn load_web_resource(&self, _webview: WebView, load: WebResourceLoad) {
+        // A tab is about to load an address that may be a file: hold the load until the
+        // downloader has asked the server (see `crate::downloads`). Other loads go on.
+        if downloads::should_probe(load.request()) {
+            self.downloads.borrow_mut().push(downloads::Request::Probe {
+                load,
+                cookies: None,
+            });
+            (self.wake)();
+        }
+    }
+
+    fn show_console_message(&self, webview: WebView, _level: ConsoleLogLevel, message: String) {
+        let mut requests = Vec::new();
+        let page = webview.url();
+        if !self
+            .page_messages
+            .borrow_mut()
+            .read(&message, page.as_ref(), &mut requests)
+        {
+            // Pages' own console output, for debugging.
+            if std::env::var_os("CUSTOM_BROWSER_CONSOLE").is_some() {
+                println!("console: {message}");
+            }
+        } else if !requests.is_empty() {
+            self.downloads.borrow_mut().extend(requests);
+            (self.wake)();
+        }
+    }
+
     fn request_create_new(&self, parent: WebView, request: CreateNewWebViewRequest) {
         let webview = request
             .builder(self.rendering_context.clone())
+            .user_content_manager(self.user_content.clone())
             .hidpi_scale_factor(parent.hidpi_scale_factor())
             .delegate(parent.delegate())
             .build();
@@ -175,6 +220,27 @@ fn servo_opts() -> servo::Opts {
         ),
     }
     opts
+}
+
+impl Delegate {
+    /// Ask the page whether it is Servo's "Unknown content type" page, and if so remember
+    /// it so the file is downloaded instead.
+    fn check_unknown_content(&self, webview: &WebView, url: Url) {
+        let found = self.unknown_content.clone();
+        let wake = self.wake.clone();
+        let id = webview.id();
+        webview.evaluate_javascript(downloads::UNKNOWN_CONTENT_CHECK, move |result| {
+            if let Ok(JSValue::String(mime)) = result {
+                if mime == "blob" {
+                    // A file the page made: the check handed it over itself and goes back.
+                    return;
+                }
+                println!("{url} is a file ({mime}) the page view can't show; downloading it");
+                found.borrow_mut().push((id, url));
+                wake();
+            }
+        });
+    }
 }
 
 /// One tab: its web view while awake, or what it showed while asleep.
@@ -277,13 +343,19 @@ impl Browser {
 
         let mut prefs = servo::Preferences::default();
         limits.apply_to(&mut prefs);
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
         let servo = ServoBuilder::default()
             .opts(servo_opts())
             .preferences(prefs)
-            .event_loop_waker(Box::new(Waker(Arc::new(wake))))
+            .event_loop_waker(Box::new(Waker(wake.clone())))
             .build();
         servo.setup_logging();
 
+        let user_content = Rc::new(UserContentManager::new(&servo));
+        user_content.add_script(Rc::new(UserScript::new(
+            downloads::PAGE_SCRIPT.to_owned(),
+            None,
+        )));
         let delegate = Rc::new(Delegate {
             window: window.clone(),
             rendering_context: paced_context.clone(),
@@ -293,6 +365,11 @@ impl Browser {
             searches: RefCell::new(Vec::new()),
             playing: RefCell::new(HashSet::new()),
             page_events: RefCell::new(Vec::new()),
+            user_content,
+            downloads: RefCell::new(Vec::new()),
+            page_messages: RefCell::new(downloads::PageMessages::default()),
+            unknown_content: Rc::new(RefCell::new(Vec::new())),
+            wake: wake.clone(),
         });
         let mut browser = Self {
             servo,
@@ -355,6 +432,54 @@ impl Browser {
         std::mem::take(&mut *self.delegate.page_events.borrow_mut())
     }
 
+    /// Downloads the tabs asked for since the last call, with the cookies Servo would send
+    /// (so files behind a sign-in download). A tab that showed Servo's "Unknown content
+    /// type" page goes back to where it was, and the file is downloaded instead.
+    pub fn take_download_requests(&self) -> Vec<downloads::Request> {
+        let mut requests = std::mem::take(&mut *self.delegate.downloads.borrow_mut());
+        let unknown = std::mem::take(&mut *self.delegate.unknown_content.borrow_mut());
+        for (id, url) in unknown {
+            if let Some(webview) = self
+                .tabs
+                .iter()
+                .find(|t| t.id() == id)
+                .and_then(Tab::webview)
+            {
+                if webview.can_go_back() {
+                    webview.go_back(1);
+                } else {
+                    webview.load(Url::parse("about:blank").expect("valid"));
+                }
+            }
+            requests.push(downloads::Request::Save {
+                url,
+                referrer: None,
+                name: None,
+                cookies: None,
+            });
+        }
+        for request in &mut requests {
+            let (url, cookies) = match request {
+                downloads::Request::Probe { load, cookies } => {
+                    (load.request().url.clone().into_url(), cookies)
+                }
+                downloads::Request::Save { url, cookies, .. } => (url.clone(), cookies),
+                downloads::Request::Bytes { .. } | downloads::Request::Failed { .. } => continue,
+            };
+            if matches!(url.scheme(), "http" | "https") {
+                let list: Vec<String> = self
+                    .servo
+                    .site_data_manager()
+                    .cookies_for_url(url, CookieSource::HTTP)
+                    .iter()
+                    .map(|c| format!("{}={}", c.name(), c.value()))
+                    .collect();
+                *cookies = (!list.is_empty()).then(|| list.join("; "));
+            }
+        }
+        requests
+    }
+
     /// Open `url` in a new tab after the current one, and switch to it.
     pub fn open_tab(&mut self, url: Url) {
         let webview = self.new_webview(url);
@@ -370,6 +495,7 @@ impl Browser {
     fn new_webview(&self, url: Url) -> WebView {
         WebViewBuilder::new(&self.servo, self.paced_context.clone())
             .url(url)
+            .user_content_manager(self.delegate.user_content.clone())
             .hidpi_scale_factor(Scale::new(self.scale as f32))
             .delegate(self.delegate.clone())
             .build()
