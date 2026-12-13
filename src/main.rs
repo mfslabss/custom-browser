@@ -10,18 +10,24 @@
 //! reloaded live when the file changes. The Theme button (or Ctrl+Shift+E) opens a visual
 //! editor for them, see [`editor`].
 //!
+//! Bookmarks and history are kept in small JSON files in `data/` (see [`library`]).
+//!
 //! Set `SMOKE_TEST_AUTOCLOSE=1` to close the window automatically once the page has loaded
 //! and a Servo frame with visible content has been drawn (used by headless CI).
 
 mod address;
+mod bookmarks;
 mod browser;
 mod catalog;
 mod chrome;
 mod editor;
+mod history;
 mod input;
+mod library;
 mod plugin_panel;
 mod plugins;
 mod search;
+mod store;
 mod theme;
 
 use std::sync::Arc;
@@ -30,6 +36,7 @@ use std::time::Instant;
 use browser::Browser;
 use chrome::{Action, ChromeState};
 use editor::Editor;
+use library::{Library, Section};
 use servo::{
     DevicePoint, InputEvent, MouseLeftViewportEvent, MouseMoveEvent, WheelDelta, WheelEvent,
     WheelMode,
@@ -177,6 +184,7 @@ impl Gfx {
     fn render(
         &mut self,
         browser: Option<&Browser>,
+        library: &Library,
         theme: &mut ThemeState,
         editor: &mut Editor,
         plugin_panel: &mut plugin_panel::PluginPanel,
@@ -270,7 +278,7 @@ impl Gfx {
                 .resizable(false)
                 .show(ui, |ui| match browser {
                     Some(browser) => {
-                        chrome::toolbar(ui, tokens, browser, chrome_state, &mut actions)
+                        chrome::toolbar(ui, tokens, browser, library, chrome_state, &mut actions)
                     }
                     None => {
                         ui.horizontal_centered(|ui| ui.label("Starting Servo…"));
@@ -295,6 +303,17 @@ impl Gfx {
                     });
                 chrome_state.mark_behind(banner.response.rect, editor::Element::MessageStrip);
                 chrome_area = chrome_area.union(banner.response.rect);
+            }
+            if let Some(section) = chrome_state.library {
+                let panel = egui::Panel::left("library")
+                    .frame(theme::egui_style::library_panel_frame(tokens))
+                    .exact_size(tokens.size.library_panel_width)
+                    .resizable(false)
+                    .show(ui, |ui| {
+                        library::panel(ui, tokens, library, section, chrome_state, &mut actions)
+                    });
+                chrome_state.mark_behind(panel.response.rect, editor::Element::LibraryPanel);
+                chrome_area = chrome_area.union(panel.response.rect);
             }
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
@@ -464,6 +483,8 @@ struct App {
     tokens_path: std::path::PathBuf,
     editor: Editor,
     plugin_panel: plugin_panel::PluginPanel,
+    /// Bookmarks and history.
+    library: Library,
     gfx: Option<Gfx>,
     browser: Option<Browser>,
     chrome: ChromeState,
@@ -518,6 +539,69 @@ impl App {
         }
     }
 
+    /// Feed pages that loaded (or changed title) into history.
+    fn record_history(&mut self) {
+        let Some(browser) = &self.browser else { return };
+        for event in browser.take_page_events() {
+            match event {
+                browser::PageEvent::Loaded(url, title) => self.library.history.record(&url, &title),
+                browser::PageEvent::Title(url, title) => {
+                    self.library.history.set_title(&url, &title)
+                }
+            }
+        }
+    }
+
+    /// Carry out the actions that change bookmarks, history or the panel. Returns the
+    /// action back if it is not one of those.
+    fn apply_library(&mut self, action: Action) -> Option<Action> {
+        let lib = &mut self.library;
+        match action {
+            Action::ShowLibrary(section) => {
+                self.chrome.library = if self.chrome.library == Some(section) {
+                    None
+                } else {
+                    Some(section)
+                };
+                self.chrome.confirm_clear_history = false;
+            }
+            Action::CloseLibrary => self.chrome.library = None,
+            Action::RemoveBookmark(url) => lib.bookmarks.remove(&url),
+            Action::RemoveHistory(url) => lib.history.remove(&url),
+            Action::ClearHistory => {
+                lib.history.clear();
+                // Write it straight away rather than in a moment.
+                lib.save(None);
+                println!("history cleared");
+            }
+            Action::ToggleBookmark => {
+                let webview = self.browser.as_ref()?.active();
+                let Some(url) = webview.url().filter(history::worth_keeping) else {
+                    // Say why nothing happened, under the star.
+                    self.chrome.star_notice_until = Some(Instant::now() + library::STAR_NOTICE_FOR);
+                    println!("this page can't be bookmarked");
+                    if let Some(gfx) = &self.gfx {
+                        gfx.window.request_redraw();
+                    }
+                    return None;
+                };
+                let title = chrome::tab_title(webview);
+                let saved = lib.bookmarks.toggle(url.as_str(), &title);
+                let verb = if saved {
+                    "bookmarked"
+                } else {
+                    "removed bookmark"
+                };
+                println!("{verb} {}", shorten(url.as_str()));
+            }
+            other => return Some(other),
+        }
+        if let Some(gfx) = &self.gfx {
+            gfx.window.request_redraw();
+        }
+        None
+    }
+
     /// Carry out something the person asked for in the chrome or with a shortcut.
     fn apply(&mut self, action: Action) {
         if action == Action::TogglePlugins {
@@ -527,6 +611,9 @@ impl App {
             }
             return;
         }
+        let Some(action) = self.apply_library(action) else {
+            return;
+        };
         if action == Action::ToggleEditor {
             self.editor.toggle();
             if !self.editor.open && self.editor.has_unsaved_changes() {
@@ -577,7 +664,25 @@ impl App {
                 browser.select((browser.active_index() + count - 1) % count);
             }
             Action::FocusAddressBar => self.chrome.focus_address = true,
-            Action::ToggleEditor | Action::TogglePlugins => {}
+            Action::Open { url, new_tab } => {
+                if let Ok(url) = Url::parse(&url) {
+                    println!("opening {}", shorten(url.as_str()));
+                    if new_tab {
+                        browser.open_tab(url);
+                    } else {
+                        browser.active().load(url);
+                    }
+                }
+            }
+            // Handled in `apply_library` and above.
+            Action::ToggleEditor
+            | Action::TogglePlugins
+            | Action::ToggleBookmark
+            | Action::ShowLibrary(_)
+            | Action::CloseLibrary
+            | Action::RemoveBookmark(_)
+            | Action::RemoveHistory(_)
+            | Action::ClearHistory => {}
             Action::FocusPage => {
                 if let Some(gfx) = &self.gfx {
                     gfx.egui_state
@@ -696,6 +801,11 @@ fn shortcut(event: &KeyEvent, mods: ModifiersState) -> Option<Action> {
             "r" => Some(Action::Reload),
             "e" if mods.shift_key() => Some(Action::ToggleEditor),
             "p" if mods.shift_key() => Some(Action::TogglePlugins),
+            "d" if !mods.shift_key() => Some(Action::ToggleBookmark),
+            "o" if mods.shift_key() => Some(Action::ShowLibrary(Section::Bookmarks)),
+            // Cmd+H hides the app on a Mac, so history is Cmd+Y there, as in Safari.
+            "h" if !mac && !mods.shift_key() => Some(Action::ShowLibrary(Section::History)),
+            "y" if mac && !mods.shift_key() => Some(Action::ShowLibrary(Section::History)),
             "[" if mac => Some(Action::Back),
             "]" if mac => Some(Action::Forward),
             _ => None,
@@ -739,15 +849,21 @@ impl ApplicationHandler<AppEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        // Save theme edits once they have settled, and wake up in time to do it.
-        match self.editor.save_due() {
-            Some(due) if Instant::now() >= due => {
-                self.save_tokens();
-                event_loop.set_control_flow(ControlFlow::Wait);
-            }
-            Some(due) => event_loop.set_control_flow(ControlFlow::WaitUntil(due)),
-            None => event_loop.set_control_flow(ControlFlow::Wait),
+        // Save theme edits, bookmarks and history once they have settled, and wake up in
+        // time to do it.
+        let now = Instant::now();
+        if self.editor.save_due().is_some_and(|due| now >= due) {
+            self.save_tokens();
         }
+        self.library.save(Some(now));
+        let next = [self.editor.save_due(), self.library.save_due()]
+            .into_iter()
+            .flatten()
+            .min();
+        event_loop.set_control_flow(match next {
+            Some(due) => ControlFlow::WaitUntil(due),
+            None => ControlFlow::Wait,
+        });
     }
 
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: AppEvent) {
@@ -768,6 +884,7 @@ impl ApplicationHandler<AppEvent> for App {
                         }
                     }
                 }
+                self.record_history();
             }
             AppEvent::PluginJobDone => {
                 if self.plugin_panel.poll() {
@@ -855,6 +972,7 @@ impl ApplicationHandler<AppEvent> for App {
                     }
                     self.editor.saved(result);
                 }
+                self.library.save(None);
                 println!("close requested, exiting");
                 event_loop.exit();
             }
@@ -911,9 +1029,12 @@ impl ApplicationHandler<AppEvent> for App {
                 )));
             }
             WindowEvent::RedrawRequested => {
+                self.record_history();
+                let Some(gfx) = self.gfx.as_mut() else { return };
                 let tokens_file = self.tokens_path.display().to_string();
                 let report = gfx.render(
                     self.browser.as_ref(),
+                    &self.library,
                     &mut self.theme,
                     &mut self.editor,
                     &mut self.plugin_panel,
@@ -970,6 +1091,8 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
         eprintln!("search: {err}");
     }
     println!("search: {}", search.name());
+    let library = Library::load(&store::data_dir());
+    println!("bookmarks and history: {}", library::data_dir_display());
 
     let event_loop = EventLoop::<AppEvent>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Wait);
@@ -990,6 +1113,7 @@ fn main() -> Result<std::process::ExitCode, winit::error::EventLoopError> {
                 let _ = proxy.send_event(AppEvent::PluginJobDone);
             }
         }),
+        library,
         gfx: None,
         browser: None,
         chrome: ChromeState::default(),
