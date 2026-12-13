@@ -505,10 +505,15 @@ pub mod wallpaper_engine {
             ));
         }
         let config = read_json(&config_path)?;
-        let file = selected_file(&config).ok_or(
-            "Wallpaper Engine's config.json has no wallpaper picked. Pick one in Wallpaper \
-             Engine (and close it once if it still says this), then try again.",
-        )?;
+        let Some(file) = selected_file(&config) else {
+            let layout = describe_config(&config);
+            log.push(format!("config.json layout: {layout}"));
+            return Err(format!(
+                "{} names no selected wallpaper ({layout}). Choose a wallpaper from the list \
+                 on this tab instead.",
+                config_path.display()
+            ));
+        };
         log.push(format!("Selected wallpaper file: {file}"));
         let file = locate(&file, &engine, &libraries).ok_or_else(|| {
             format!("the wallpaper picked in Wallpaper Engine ({file}) was not found on disk")
@@ -518,27 +523,97 @@ pub mod wallpaper_engine {
     }
 
     /// The main file of the wallpaper on the monitor Wallpaper Engine last used (else the
-    /// first monitor). If a playlist is playing and `file` is missing, the playlist's
-    /// first item is used.
+    /// first monitor). The config looks like this (key names are matched without caring
+    /// about upper or lower case, and the user's section name varies):
+    ///
+    /// ```json
+    /// { "famdi": { "wallpaperconfig": { "selectedwallpapers": {
+    ///     "Monitor0": { "file": "C:/.../workshop/content/431960/1552273169/scene.pkg",
+    ///                   "playlist": { "items": [ ... ] } } } },
+    ///   "wallpaperconfigrecent": [ { "config": { "selectedwallpapers": { ... } } } ] } }
+    /// ```
+    ///
+    /// If a monitor has no `file` but plays a playlist, the playlist's first item is used.
+    /// If the current selection is empty, the most recent saved one in
+    /// `wallpaperconfigrecent` is used.
     pub fn selected_file(config: &serde_json::Value) -> Option<String> {
         fn find_key<'a>(value: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
             let map = value.as_object()?;
-            map.get(key)
+            map.iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                .map(|(_, v)| v)
                 .or_else(|| map.values().find_map(|v| find_key(v, key)))
         }
-        let selected = find_key(config, "selectedwallpapers")?.as_object()?;
+        // Every `selectedwallpapers` object anywhere, current ones first (a plain depth
+        // first walk visits the current config before the `...recent` list).
+        fn all_selected<'a>(value: &'a serde_json::Value, out: &mut Vec<&'a serde_json::Value>) {
+            match value {
+                serde_json::Value::Object(map) => {
+                    for (key, v) in map {
+                        if key.eq_ignore_ascii_case("selectedwallpapers") && v.is_object() {
+                            out.push(v);
+                        } else {
+                            all_selected(v, out);
+                        }
+                    }
+                }
+                serde_json::Value::Array(items) => items.iter().for_each(|v| all_selected(v, out)),
+                _ => {}
+            }
+        }
         let last = find_key(config, "lastselectedmonitor").and_then(|v| v.as_str());
         let entry_file = |entry: &serde_json::Value| {
-            field(entry, "file").map(str::to_owned).or_else(|| {
-                entry
-                    .pointer("/playlist/items/0")
-                    .and_then(|v| v.as_str())
-                    .map(str::to_owned)
-            })
+            field(entry, "file")
+                .map(str::to_owned)
+                .or_else(|| {
+                    entry
+                        .pointer("/playlist/items/0")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_owned)
+                })
+                .or_else(|| {
+                    // A playlist item can also be an object with a `file`.
+                    entry
+                        .pointer("/playlist/items/0")
+                        .and_then(|v| field(v, "file"))
+                        .map(str::to_owned)
+                })
         };
-        last.and_then(|m| selected.get(m))
-            .and_then(entry_file)
-            .or_else(|| selected.values().find_map(entry_file))
+        let mut sections = Vec::new();
+        all_selected(config, &mut sections);
+        sections.into_iter().find_map(|selected| {
+            let selected = selected.as_object()?;
+            last.and_then(|m| selected.get(m))
+                .and_then(entry_file)
+                .or_else(|| selected.values().find_map(entry_file))
+        })
+    }
+
+    /// What `config.json` holds about the selection, for an error message: the top-level
+    /// names and, if there is one, what is inside `selectedwallpapers`. Nothing private
+    /// is included, only key names.
+    pub fn describe_config(config: &serde_json::Value) -> String {
+        fn keys(value: &serde_json::Value) -> String {
+            match value.as_object() {
+                Some(map) if !map.is_empty() => {
+                    let mut names: Vec<&str> = map.keys().map(String::as_str).collect();
+                    names.truncate(8);
+                    names.join(", ")
+                }
+                Some(_) => "empty".to_owned(),
+                None => "not an object".to_owned(),
+            }
+        }
+        let mut text = format!("top-level: [{}]", keys(config));
+        if let Some(map) = config.as_object() {
+            for (name, section) in map.iter().take(3) {
+                if section.is_object() {
+                    text.push_str(&format!("; {name}: [{}]", keys(section)));
+                }
+            }
+        }
+        text
     }
 
     /// The real path of the wallpaper file named in the config. Tried as it is, then
@@ -984,6 +1059,67 @@ mod tests {
         assert!(Settings::parse(r#"{ "colour": "red" }"#).is_err());
         let missing = Settings::load(Path::new("no/such/backdrop.json")).unwrap();
         assert_eq!(missing.source, Source::None);
+    }
+
+    #[test]
+    fn wallpaper_engine_real_layouts() {
+        // A real config: the user's section holds `wallpaperconfig` directly, the monitor
+        // is a device path, the main file is a scene.pkg, and a playlist sits beside it.
+        let real = serde_json::json!({
+            "famdi": {
+                "general": { "language": "en" },
+                "playlists": [],
+                "wallpaperconfig": {
+                    "layout": 0,
+                    "profile": "",
+                    "selectedwallpapers": {
+                        "//?/DISPLAY#GSM5A90#5&1fc1427d&6&UID4352#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}": {
+                            "file": "C:/Program Files/Steam/steamapps/workshop/content/431960/1552273169/scene.pkg",
+                            "playlist": { "items": [], "name": "", "settings": { "delay": 5 } }
+                        }
+                    }
+                },
+                "wallpaperconfigrecent": []
+            },
+            "version": 1,
+            "wallpaperproperties": []
+        });
+        assert_eq!(
+            wallpaper_engine::selected_file(&real).unwrap(),
+            "C:/Program Files/Steam/steamapps/workshop/content/431960/1552273169/scene.pkg"
+        );
+        // Upper-case key names, as some versions write them.
+        let shouting = serde_json::json!({ "U": { "WallpaperConfig": { "SelectedWallpapers": {
+            "Monitor0": { "File": "C:/a/b/c.mp4" } } } } });
+        assert_eq!(
+            wallpaper_engine::selected_file(&shouting).unwrap(),
+            "C:/a/b/c.mp4"
+        );
+        // An empty current selection falls back to the most recent saved one.
+        let recent = serde_json::json!({ "u": {
+            "wallpaperconfig": { "selectedwallpapers": {} },
+            "wallpaperconfigrecent": [ { "title": "x", "config": { "selectedwallpapers": {
+                "M": { "file": "C:/r/s/t.mp4" } } } } ] } });
+        assert_eq!(
+            wallpaper_engine::selected_file(&recent).unwrap(),
+            "C:/r/s/t.mp4"
+        );
+        // A playlist item that is an object.
+        let object = serde_json::json!({ "u": { "wallpaperconfig": { "selectedwallpapers": {
+            "M": { "file": "", "playlist": { "items": [ { "file": "C:/p/q/r.mp4" } ] } } } } } });
+        assert_eq!(
+            wallpaper_engine::selected_file(&object).unwrap(),
+            "C:/p/q/r.mp4"
+        );
+        // Nothing selected: the message says what the config does hold.
+        let none =
+            serde_json::json!({ "famdi": { "general": {}, "wallpaperconfig": {} }, "version": 1 });
+        assert!(wallpaper_engine::selected_file(&none).is_none());
+        let described = wallpaper_engine::describe_config(&none);
+        assert!(
+            described.contains("famdi") && described.contains("wallpaperconfig"),
+            "{described}"
+        );
     }
 
     #[test]
