@@ -2,11 +2,11 @@
 //! image.
 //!
 //! Servo draws with OpenGL, while the chrome draws with wgpu. The simplest path that works
-//! on Linux, macOS and Windows alike is to let Servo render into its own off-screen GL
-//! context ([`SoftwareRenderingContext`]), read the finished frame back to the CPU, and
-//! upload it as an egui texture. That costs a GPU -> CPU -> GPU copy per new page frame,
-//! which is fine for ordinary pages but not for smooth video or animation. A later step can
-//! replace it with zero-copy texture sharing per platform.
+//! on Linux, macOS and Windows alike is to let Servo paint on the GPU into its own
+//! off-screen GL context ([`PageRenderingContext`]), read each finished frame into one
+//! reused buffer, and copy that into the texture the window draws. Frames are only read
+//! when Servo says the page changed. Sharing the GL texture with wgpu directly (no copy at
+//! all) needs separate code for each operating system and is a possible later step.
 //!
 //! All tabs share that one rendering context. Only the selected tab's web view is shown in
 //! it; the others are hidden, so Servo stops painting (and throttles) them.
@@ -23,15 +23,17 @@ use std::time::Instant;
 
 use euclid::Scale;
 use servo::{
-    CreateNewWebViewRequest, DeviceIntRect, EventLoopWaker, InputEvent, LoadStatus,
-    MediaSessionEvent, MediaSessionPlaybackState, RenderingContext, RgbaImage, Servo, ServoBuilder,
-    SoftwareRenderingContext, WebView, WebViewBuilder, WebViewDelegate, WebViewId,
+    CreateNewWebViewRequest, EventLoopWaker, InputEvent, LoadStatus, MediaSessionEvent,
+    MediaSessionPlaybackState, RenderingContext, Servo, ServoBuilder, WebView, WebViewBuilder,
+    WebViewDelegate, WebViewId,
 };
 use url::Url;
 use winit::dpi::PhysicalSize;
 use winit::window::Window;
 
+use crate::frame_stats::PageFrameTimes;
 use crate::limits::{self, Limits, pacer::PacedContext, pacer::Pacer};
+use crate::page_context::{PageRenderingContext, Renderer};
 
 /// Wakes the app's event loop from Servo's background threads, so it can call
 /// [`Browser::spin`] on the main thread.
@@ -213,7 +215,7 @@ impl Tab {
 
 pub struct Browser {
     servo: Servo,
-    rendering_context: Rc<SoftwareRenderingContext>,
+    rendering_context: Rc<PageRenderingContext>,
     /// `rendering_context` with the frame pacer, which every web view is built with.
     paced_context: Rc<dyn RenderingContext>,
     pacer: Rc<Pacer>,
@@ -233,11 +235,7 @@ impl Browser {
         size: PhysicalSize<u32>,
         limits: Limits,
     ) -> Result<Self, String> {
-        let size = PhysicalSize::new(size.width.max(1), size.height.max(1));
-        let rendering_context = Rc::new(
-            SoftwareRenderingContext::new(size)
-                .map_err(|e| format!("create Servo GL context: {e:?}"))?,
-        );
+        let rendering_context = Rc::new(PageRenderingContext::new(size, Renderer::from_env())?);
         rendering_context
             .make_current()
             .map_err(|e| format!("make Servo GL context current: {e:?}"))?;
@@ -497,8 +495,15 @@ impl Browser {
         self.active().load_status() == LoadStatus::Complete
     }
 
-    /// If Servo produced a new frame since the last call, paint it and return its pixels.
-    pub fn take_frame(&self) -> Option<RgbaImage> {
+    /// If Servo produced a new frame since the last call, paint it and read its pixels
+    /// into `pixels` (bottom row first, see [`PageRenderingContext::read_frame_into`]).
+    /// Returns the frame's size. With `timed`, waits for painting to finish before reading,
+    /// so the two can be timed apart.
+    pub fn take_frame(
+        &self,
+        pixels: &mut Vec<u8>,
+        timed: bool,
+    ) -> Option<(PhysicalSize<u32>, PageFrameTimes)> {
         if !self.delegate.frame_ready.replace(false) {
             return None;
         }
@@ -506,11 +511,16 @@ impl Browser {
             eprintln!("Servo GL context lost: {e:?}");
             return None;
         }
+        let start = Instant::now();
         self.active().paint();
-        let size = self.size();
-        let rect = DeviceIntRect::from_size(euclid::size2(size.width as i32, size.height as i32));
-        let image = self.rendering_context.read_to_image(rect);
+        if timed {
+            self.rendering_context.finish();
+        }
+        let paint = start.elapsed();
+        let start = Instant::now();
+        let size = self.rendering_context.read_frame_into(pixels);
         self.rendering_context.present();
-        image
+        let read = start.elapsed();
+        size.map(|size| (size, PageFrameTimes { paint, read }))
     }
 }

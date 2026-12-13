@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Drawing speed test</title>
+<style>
+  body { margin: 0; font-family: sans-serif; background: #0f172a; color: #e2e8f0; overflow: hidden; }
+  h1 { margin: 24px; font-size: 22px; }
+  p { margin: 0 24px 16px; max-width: 46em; line-height: 1.4; }
+  .grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 18px; padding: 24px; }
+  .box {
+    height: 70px; border-radius: 12px;
+    background: linear-gradient(135deg, #f472b6, #fde68a);
+    animation: spin 2s linear infinite, pulse 1.3s ease-in-out infinite alternate;
+  }
+  .box:nth-child(3n) { background: linear-gradient(135deg, #38bdf8, #a78bfa); animation-duration: 3s, 0.9s; }
+  .box:nth-child(4n) { background: linear-gradient(135deg, #34d399, #fbbf24); animation-duration: 1.6s, 1.7s; }
+  .bar { position: fixed; left: 0; bottom: 0; height: 10px; background: #f472b6; animation: slide 2s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes pulse { from { opacity: 0.45; } to { opacity: 1; } }
+  @keyframes slide { from { width: 0; } to { width: 100%; } }
+</style>
+</head>
+<body>
+  <h1>Drawing speed test</h1>
+  <p>Everything here moves all the time, so the browser has to draw a new page picture
+  for every screen refresh. Run the browser with <code>CUSTOM_BROWSER_FRAME_STATS=1</code>
+  to see how long each picture takes.</p>
+  <div class="grid">
+    <div class="box"></div><div class="box"></div><div class="box"></div><div class="box"></div>
+    <div class="box"></div><div class="box"></div><div class="box"></div><div class="box"></div>
+    <div class="box"></div><div class="box"></div><div class="box"></div><div class="box"></div>
+    <div class="box"></div><div class="box"></div><div class="box"></div><div class="box"></div>
+    <div class="box"></div><div class="box"></div><div class="box"></div><div class="box"></div>
+    <div class="box"></div><div class="box"></div><div class="box"></div><div class="box"></div>
+    <div class="box"></div><div class="box"></div><div class="box"></div><div class="box"></div>
+    <div class="box"></div><div class="box"></div><div class="box"></div><div class="box"></div>
+  </div>
+  <div class="bar"></div>
+</body>
+</html>
