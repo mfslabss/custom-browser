@@ -97,6 +97,82 @@ impl Wallpapers {
     }
 }
 
+/// A ready-made see-through look for the app background. A preset only sets the background
+/// tokens (how dark the picture is dimmed, its blur, and how see-through the bar and the
+/// buttons, tabs and address bar on it are), never the UI theme's colours or sizes, so it
+/// goes with any theme.
+pub struct Preset {
+    pub name: &'static str,
+    pub help: &'static str,
+    /// Alpha of `color.backdrop_dim` (0 to 255): how much the picture is darkened.
+    pub dim: u8,
+    pub blur: f32,
+    pub bar_opacity: f32,
+    pub element_opacity: f32,
+}
+
+/// The preset looks shown on the Wallpaper Engine and Lively tabs.
+pub const PRESETS: [Preset; 5] = [
+    Preset {
+        name: "Clear glass",
+        help: "Nearly everything see-through; the wallpaper shows at full strength.",
+        dim: 0x18,
+        blur: 0.0,
+        bar_opacity: 0.0,
+        element_opacity: 0.3,
+    },
+    Preset {
+        name: "Frosted glass",
+        help: "A soft, blurred wallpaper with gentle backdrops behind the buttons.",
+        dim: 0x40,
+        blur: 24.0,
+        bar_opacity: 0.0,
+        element_opacity: 0.55,
+    },
+    Preset {
+        name: "Dark glass",
+        help: "A dimmed wallpaper, so text stays easy to read on bright pictures.",
+        dim: 0x90,
+        blur: 6.0,
+        bar_opacity: 0.0,
+        element_opacity: 0.6,
+    },
+    Preset {
+        name: "Solid bar",
+        help: "The wallpaper behind the page only; the tab strip and toolbar stay mostly solid.",
+        dim: 0x4d,
+        blur: 0.0,
+        bar_opacity: 0.85,
+        element_opacity: 0.0,
+    },
+    Preset {
+        name: "Picture only",
+        help: "No dimming, no blur and no backdrops: the bare wallpaper behind the controls.",
+        dim: 0,
+        blur: 0.0,
+        bar_opacity: 0.0,
+        element_opacity: 0.0,
+    },
+];
+
+impl Preset {
+    /// Set the background tokens to this preset's.
+    pub fn apply(&self, tokens: &mut Tokens) {
+        tokens.color.backdrop_dim.a = self.dim;
+        tokens.backdrop.blur = self.blur;
+        tokens.backdrop.chrome_opacity = self.bar_opacity;
+        tokens.backdrop.element_opacity = self.element_opacity;
+    }
+
+    /// This preset is what the tokens have now.
+    pub fn is_on(&self, tokens: &Tokens) -> bool {
+        tokens.color.backdrop_dim.a == self.dim
+            && (tokens.backdrop.blur - self.blur).abs() < 0.5
+            && (tokens.backdrop.chrome_opacity - self.bar_opacity).abs() < 0.01
+            && (tokens.backdrop.element_opacity - self.element_opacity).abs() < 0.01
+    }
+}
+
 /// What the Themes tabs remember between frames.
 #[derive(Default)]
 pub struct Themes {
@@ -323,8 +399,10 @@ impl Themes {
         ui: &mut Ui,
         source: Source,
         backdrop: &mut Backdrop,
-        blur: f32,
-    ) {
+        tokens: &mut Tokens,
+    ) -> bool {
+        let blur = tokens.backdrop.blur;
+        let mut tokens_changed = false;
         let (app, list) = match source {
             Source::WallpaperEngine => ("Wallpaper Engine", &mut self.engine),
             _ => ("Lively", &mut self.lively),
@@ -361,6 +439,22 @@ impl Themes {
             }
         });
         background_status(ui, backdrop, blur);
+        ui.separator();
+        ui.label(RichText::new("Looks").strong());
+        ui.weak("Ready-made see-through looks for the wallpaper. They change only the background, not your theme.");
+        ui.horizontal_wrapped(|ui| {
+            for preset in &PRESETS {
+                let on = preset.is_on(tokens);
+                if ui
+                    .add(egui::Button::new(preset.name).selected(on))
+                    .on_hover_text(preset.help)
+                    .clicked()
+                {
+                    preset.apply(tokens);
+                    tokens_changed = true;
+                }
+            }
+        });
         ui.separator();
         match list {
             Wallpapers::Ready(wallpapers) if wallpapers.is_empty() => {
@@ -420,6 +514,7 @@ impl Themes {
                 blur,
             );
         }
+        tokens_changed
     }
 }
 
@@ -522,6 +617,18 @@ fn write_pack(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn presets_are_valid_and_distinct() {
+        for preset in &PRESETS {
+            let mut tokens = Tokens::default();
+            preset.apply(&mut tokens);
+            assert!(preset.is_on(&tokens));
+            Tokens::from_json(&tokens.to_file_text()).unwrap();
+            let others = PRESETS.iter().filter(|p| p.is_on(&tokens)).count();
+            assert_eq!(others, 1, "{} looks like another preset", preset.name);
+        }
+    }
 
     #[test]
     fn ids_are_plain_and_unique() {

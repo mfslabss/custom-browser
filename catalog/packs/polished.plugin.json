@@ -89,7 +89,8 @@
       "icon": 18.0
     },
     "backdrop": {
-      "chrome_opacity": 0.55,
+      "chrome_opacity": 0.0,
+      "element_opacity": 0.5,
       "blur": 0.0
     }
   }
