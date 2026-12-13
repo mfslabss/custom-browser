@@ -21,3 +21,8 @@ Thumbs.db
 
 # Your bookmarks and history (made when the browser runs)
 /data/
+
+# Installed plugin packs (your data, see docs/plugins.md)
+/plugins/
+/theme/*.backup.json
+/settings/*.backup.json
